@@ -50,7 +50,7 @@ Cloudflare API Token 需要：
 - Account → Workers Scripts → Edit
 - Account → Workers R2 Storage → Edit（首次创建 R2 存储桶时需要）
 
-在 Cloudflare 账号启用 R2。部署工作流会检查并创建 `githubm-issue-attachments` 存储桶。手动部署前运行 `npx wrangler r2 bucket create githubm-issue-attachments` 创建存储桶。部署后 `GET /v1/issue-attachments` 应返回 `{"available":true}`。
+在 Cloudflare 账号启用 R2。存储桶 `githubm-issue-attachments` 不存在时，工作流会创建它并重试部署。部署令牌没有 R2 编辑权限时，可先在控制台创建同名存储桶，再运行工作流。部署后 `GET /v1/issue-attachments` 应返回 `{"available":true}`。
 
 本地部署：
 

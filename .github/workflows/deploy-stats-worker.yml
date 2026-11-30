@@ -49,14 +49,6 @@ jobs:
         working-directory: worker
         run: npm install --no-audit --no-fund
 
-      - name: 创建附件存储桶
-        working-directory: worker
-        run: |
-          BUCKET="githubm-issue-attachments"
-          if ! npx wrangler r2 bucket info "$BUCKET" >/dev/null 2>&1; then
-            npx wrangler r2 bucket create "$BUCKET" --update-config=false
-          fi
-
       - name: 设置 Worker Secret
         working-directory: worker
         run: printf '%s' "$STATS_SECRET" | npx wrangler secret put STATS_SECRET
@@ -66,7 +58,13 @@ jobs:
         working-directory: worker
         run: |
           set -o pipefail
-          npx wrangler deploy 2>&1 | tee /tmp/wrangler-deploy.log
+          if ! npx wrangler deploy 2>&1 | tee /tmp/wrangler-deploy.log; then
+            if ! grep -q 'code: 10085' /tmp/wrangler-deploy.log; then
+              exit 1
+            fi
+            npx wrangler r2 bucket create githubm-issue-attachments --update-config=false
+            npx wrangler deploy 2>&1 | tee /tmp/wrangler-deploy.log
+          fi
           WORKER_URL=$(grep -Eo 'https://[A-Za-z0-9._-]+\.workers\.dev' /tmp/wrangler-deploy.log | tail -n 1 || true)
           echo "url=$WORKER_URL" >> "$GITHUB_OUTPUT"
           {

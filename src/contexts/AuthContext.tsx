@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import type { GitHubUser, GitHubRateLimit, SavedAccount } from '@/types/types';
 import { getCurrentUser, getRateLimit, getToken, setToken } from '@/services/github';
 import { pageCache } from '@/lib/page-cache';
+import { resetStarredList } from '@/stores/starredListStore';
 import { getSecureItem, setSecureItem, removeSecureItem } from '@/lib/secureStorage';
 
 interface AuthContextValue {
@@ -79,7 +80,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const userData = await getCurrentUser(newToken);
     if (attempt !== authChange.current) return;
     setSecureItem(TOKEN_KEY, newToken);
-    if (token !== newToken) pageCache.clear();
+    if (token !== newToken) {
+      pageCache.clear();
+      resetStarredList();
+    }
     setToken(newToken);
     setTokenState(newToken);
     setUser(userData);
@@ -158,6 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsAuthenticated(false);
     setRateLimit(null);
     pageCache.clear(); // 登出时清空所有页面缓存
+    resetStarredList();
   }, []);
 
   // 初始化时自动验证已保存的令牌

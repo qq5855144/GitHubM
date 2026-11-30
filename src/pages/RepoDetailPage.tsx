@@ -1,7 +1,7 @@
 // 仓库详情页
 
 import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import {
   Star,
   GitFork,
@@ -78,6 +78,12 @@ export default function RepoDetailPage() {
   const [searchParams] = useSearchParams();
   const readmeParam = searchParams.get('readme') || '';
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const fromStarred = state?.fromList === '/starred';
+  const backToList = () => {
+    if (fromStarred) navigate(-1);
+    else navigate('/repos');
+  };
   const { user: currentUser } = useAuth();
 
   const [repo, setRepo] = useState<GitHubRepo | null>(null);
@@ -347,9 +353,9 @@ export default function RepoDetailPage() {
         <Button
           variant="outline"
           className="mt-4 border-border hover:bg-secondary"
-          onClick={() => navigate('/repos')}
+          onClick={backToList}
         >
-          {i18n.t('返回仓库列表')}</Button>
+          {i18n.t(fromStarred ? '返回我的收藏' : '返回仓库列表')}</Button>
       </div>
     );
   }
@@ -363,9 +369,9 @@ export default function RepoDetailPage() {
           <button
             type="button"
             className="hover:text-accent transition-colors"
-            onClick={() => navigate('/repos')}
+            onClick={backToList}
           >
-            {i18n.t('仓库')}</button>
+            {i18n.t(fromStarred ? '我的收藏' : '仓库')}</button>
           <ChevronRight className="w-3 h-3" />
           <span className="text-foreground truncate">{repo.full_name}</span>
         </div>

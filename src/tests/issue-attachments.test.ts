@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  AttachmentPolicyDenied, getGitHubAttachmentUrl, getIssueAttachmentRepository, getIssueAttachmentTarget,
-  uploadIssueAttachment, uploadIssueAttachmentToRepository, validateAttachment,
+  AttachmentPermissionDenied, getGitHubAttachmentUrl, getIssueAttachmentRepository,
+  uploadIssueAttachmentToRepository, validateAttachment,
 } from '@/lib/issueAttachments';
 import { getAssetIcon } from '@/lib/assetIcon';
 import { createFileContent, getRepo } from '@/services/github';
@@ -9,7 +9,6 @@ import { createFileContent, getRepo } from '@/services/github';
 vi.mock('@/services/github', () => ({ createFileContent: vi.fn(), getToken: () => 'test-token', getRepo: vi.fn() }));
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -26,81 +25,15 @@ describe('issue attachment validation', () => {
     expect(validateAttachment(fakeFile('empty.txt', 0, 'text/plain'))).toContain('为空');
   });
 
-  it('uses GitHub limits and recognizes media by filename', () => {
-    const mib = 1024 * 1024;
-    expect(validateAttachment(fakeFile('big.png', 10 * mib + 1, 'application/octet-stream'))).toContain('10 MB');
-    expect(validateAttachment(fakeFile('big.zip', 25 * mib + 1))).toContain('25 MB');
-    expect(validateAttachment(fakeFile('clip.MP4', 12 * mib))).toBeNull();
+  it('checks the repository size limit before uploading', () => {
+    const limit = 8 * 1024 * 1024;
+    expect(validateAttachment(fakeFile('clip.MP4', limit))).toBeNull();
+    expect(validateAttachment(fakeFile('clip.MP4', limit + 1))).toContain('8 MB');
   });
 });
 
-describe('GitHub attachment upload', () => {
+describe('GitHub attachment links', () => {
   const url = 'https://github.com/user-attachments/assets/c444d649-184b-46af-ad54-cbcff66e68a4';
-  const storage = 'https://github-uploads.s3.amazonaws.com/';
-  const confirm = '/mobile/upload/assets/7';
-  const upload = {
-    file: fakeFile('图[片].png', 10),
-    target: { subject_id: 'I_example' },
-    token: 'test-token', signal: new AbortController().signal,
-  };
-  const policy = { upload_url: storage, form: { key: 'test', policy: 'signed', file: 'ignored' },
-    header: { Authorization: 'must not leak', 'x-amz-test': 'value' },
-    asset: { name: 'photo.png', href: url }, asset_upload_url: confirm };
-
-  it('uses the issue node ID, or the numeric repository ID for a new issue', async () => {
-    vi.mocked(getRepo).mockResolvedValueOnce({ id: 42 } as Awaited<ReturnType<typeof getRepo>>);
-    await expect(getIssueAttachmentTarget('octocat', 'demo', 'I_example')).resolves.toEqual({ subject_id: 'I_example' });
-    expect(getRepo).not.toHaveBeenCalled();
-    await expect(getIssueAttachmentTarget('octocat', 'demo')).resolves.toEqual({ repository_id: 42 });
-  });
-
-  it('uploads to signed storage and keeps the user token on api.github.com', async () => {
-    const send = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(policy))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(Response.json({ href: url }));
-    vi.stubGlobal('fetch', send);
-    await expect(uploadIssueAttachment(upload)).resolves.toBe('![图\\[片\\].png](' + url + ')');
-    const [policyCall, storageCall, confirmCall] = send.mock.calls;
-    expect(policyCall[0]).toBe('https://api.github.com/mobile/upload/policy');
-    expect(JSON.parse(String(policyCall[1]?.body))).toEqual({
-      subject_id: 'I_example', name: '图[片].png', size: 10, content_type: 'image/png',
-    });
-    expect(String(storageCall[0])).toBe(storage);
-    const form = storageCall[1]?.body as FormData;
-    expect(form.getAll('file')).toHaveLength(1);
-    expect((form.get('file') as File).type).toBe('image/png');
-    expect(new Headers(storageCall[1]?.headers).has('Authorization')).toBe(false);
-    expect(new Headers(storageCall[1]?.headers).get('x-amz-test')).toBe('value');
-    expect(String(confirmCall[0])).toBe('https://api.github.com' + confirm);
-    expect(new Headers(confirmCall[1]?.headers).get('Authorization')).toBe('Bearer test-token');
-  });
-
-  it('inserts a bare URL for video already confirmed by the upload response', async () => {
-    const send = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(policy))
-      .mockResolvedValueOnce(Response.json({ href: url }));
-    vi.stubGlobal('fetch', send);
-    await expect(uploadIssueAttachment({ ...upload, file: fakeFile('clip.webm', 10) })).resolves.toBe(url);
-    expect(send).toHaveBeenCalledTimes(2);
-  });
-
-  it('rejects a different confirmation host before sending the file', async () => {
-    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
-      ...policy, asset_upload_url: 'https://api.github.com.example.org/confirm',
-    }));
-    vi.stubGlobal('fetch', send);
-    await expect(uploadIssueAttachment(upload)).rejects.toThrow('无效的附件上传地址');
-    expect(send).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps an actionable fallback when GitHub rejects the authorization', async () => {
-    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 403 }));
-    vi.stubGlobal('fetch', send);
-    await expect(uploadIssueAttachment(upload)).rejects.toThrow('请使用 GitHub 网页上传');
-    await expect(Promise.reject(new AttachmentPolicyDenied(404))).rejects.toThrow('HTTP 404');
-    expect(send).toHaveBeenCalledTimes(1);
-  });
 
   it('recognizes native links without trusting arbitrary hosts', () => {
     expect(getGitHubAttachmentUrl(url)).toBe(url);
@@ -108,7 +41,7 @@ describe('GitHub attachment upload', () => {
   });
 });
 
-describe('repository attachment fallback', () => {
+describe('repository attachment upload', () => {
   const target = { owner: 'octocat', repo: 'demo', branch: 'main' };
   const file = fakeFile('clip.mp4', 2, 'video/mp4');
   const options = { file, target, token: 'test-token', signal: new AbortController().signal };
@@ -118,7 +51,7 @@ describe('repository attachment fallback', () => {
     vi.mocked(getRepo).mockResolvedValueOnce(data).mockResolvedValueOnce({
       ...data, permissions: { push: true, pull: true, admin: false },
     });
-    await expect(getIssueAttachmentRepository('octocat', 'demo')).resolves.toBeNull();
+    await expect(getIssueAttachmentRepository('octocat', 'demo')).rejects.toBeInstanceOf(AttachmentPermissionDenied);
     await expect(getIssueAttachmentRepository('octocat', 'demo')).resolves.toEqual(target);
   });
 
@@ -130,13 +63,21 @@ describe('repository attachment fallback', () => {
       expect.objectContaining({ content: 'AAA=', branch: 'main' }));
   });
 
-  it('reports branch protection and skips oversized files', async () => {
-    await expect(uploadIssueAttachmentToRepository({
-      ...options, file: fakeFile('clip.mp4', 8 * 1024 * 1024 + 1),
-    })).rejects.toThrow('8 MB');
-    expect(createFileContent).not.toHaveBeenCalled();
-    vi.mocked(createFileContent).mockRejectedValueOnce(Object.assign(new Error('update blocked'), { status: 409 }));
-    await expect(uploadIssueAttachmentToRepository(options)).rejects.toThrow('HTTP 409');
+  it.each([
+    [403, 'Resource not accessible by personal access token'],
+    [404, 'Not Found'],
+    [422, 'Repository rule violations: changes must be made through a pull request'],
+  ])('reports write permission errors (HTTP %i)', async (status, message) => {
+    vi.mocked(createFileContent).mockRejectedValueOnce(Object.assign(new Error(message), { status }));
+    await expect(uploadIssueAttachmentToRepository(options)).rejects.toBeInstanceOf(AttachmentPermissionDenied);
+  });
+
+  it('preserves ordinary upload failures, including rate limiting and conflicts', async () => {
+    const rateLimit = Object.assign(new Error('Forbidden'), { status: 403, rateLimited: true });
+    const conflict = Object.assign(new Error('update conflict'), { status: 409 });
+    vi.mocked(createFileContent).mockRejectedValueOnce(rateLimit).mockRejectedValueOnce(conflict);
+    await expect(uploadIssueAttachmentToRepository(options)).rejects.toBe(rateLimit);
+    await expect(uploadIssueAttachmentToRepository(options)).rejects.toBe(conflict);
   });
 });
 

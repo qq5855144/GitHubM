@@ -1,7 +1,8 @@
 // 我的收藏 —— 用户 Star 过的仓库列表
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useNavigationType } from 'react-router-dom';
+import { useStore } from 'zustand';
 import {
   Star,
   GitFork,
@@ -26,33 +27,23 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
-  getAllStarredRepos,
+  getToken,
   unstarRepo,
   formatRelativeTime,
   formatNumber,
   getLanguageColor,
 } from '@/services/github';
 import { useAuth } from '@/contexts/AuthContext';
-import type { GitHubRepo } from '@/types/types';
 import { toast } from 'sonner';
-import { pageCache, readListView, saveListView } from '@/lib/page-cache';
+import { readListView, saveListView } from '@/lib/page-cache';
+import { starredListStore, loadStarredList, removeStarredRepository } from '@/stores/starredListStore';
+import type { StarredCard } from '@/stores/starredListStore';
 import i18n from "@/i18n";
-
-type StarredCard = Pick<GitHubRepo,
-  'id' | 'name' | 'full_name' | 'description' | 'language' | 'private' | 'fork'
-  | 'stargazers_count' | 'forks_count' | 'pushed_at' | 'updated_at' | 'created_at'
-  | 'starred_at' | 'topics'>;
-
-function toStarredCard(repo: GitHubRepo): StarredCard {
-  const { id, name, full_name, description, language, private: isPrivate, fork,
-    stargazers_count, forks_count, pushed_at, updated_at, created_at, starred_at, topics } = repo;
-  return { id, name, full_name, description, language, private: isPrivate, fork,
-    stargazers_count, forks_count, pushed_at, updated_at, created_at, starred_at, topics };
-}
 
 type SortKey = 'updated' | 'created' | 'stars' | 'name';
 
 const PAGE_SIZE = 30;
+const EMPTY_REPOS: StarredCard[] = [];
 
 interface StarredListView {
   visibleCount: number;
@@ -87,79 +78,45 @@ function sortRepos(repos: StarredCard[], sort: SortKey): StarredCard[] {
 }
 
 export default function StarredPage() {
-  const { user } = useAuth();
-  return <StarredList key={user?.id} accountId={user?.id} />;
+  const { user, token } = useAuth();
+  return <StarredList key={user?.id} accountId={user?.id} token={token} />;
 }
 
-function StarredList({ accountId }: { accountId?: number }) {
+function StarredList({ accountId, token }: { accountId?: number; token: string | null }) {
   const navigate = useNavigate();
   const navigationType = useNavigationType();
-  const cacheKey = `starred:${accountId}:all`;
   const viewKey = `starred-view:${accountId}`;
-  const [allowExpired] = useState(() => navigationType === 'POP');
-  const [cached] = useState(() => pageCache.get<StarredCard[]>(cacheKey, { allowExpired }));
-  const [repos, setRepos] = useState(cached ?? []);
-  const [loading, setLoading] = useState(!cached);
-  const [refreshing, setRefreshing] = useState(false);
+  const { repos: savedRepos, fetching, failed } = useStore(starredListStore);
+  const repos = savedRepos ?? EMPTY_REPOS;
+  const loading = savedRepos === null;
   const [view, setView] = useState(() => readListView(viewKey, DEFAULT_VIEW));
   const { visibleCount, search, sort } = view;
   const [unstarring, setUnstarring] = useState<number | null>(null);
-  const requestRef = useRef<AbortController>();
 
   useEffect(() => {
     saveListView(viewKey, view);
   }, [viewKey, view]);
 
-  // 首屏使用 GitHub 的更新时间排序，随后补齐本地的全量排序和搜索。
-  const loadStarred = useCallback(async (force = false) => {
-    if (!force) {
-      const snapshot = pageCache.get<StarredCard[]>(cacheKey, { allowExpired });
-      if (snapshot) {
-        setRepos(snapshot);
-        setLoading(false);
-        return;
-      }
-    }
-    requestRef.current?.abort();
-    const request = new AbortController();
-    requestRef.current = request;
-    if (force) setRefreshing(true);
-    else setLoading(true);
-    try {
-      const data = await getAllStarredRepos('updated', 'desc', (firstPage) => {
-        if (requestRef.current !== request) return;
-        setRepos(firstPage.map(toStarredCard));
-        setLoading(false);
-      }, request.signal);
-      if (requestRef.current !== request) return;
-      const cards = data.map(toStarredCard);
-      setRepos(cards);
-      pageCache.set(cacheKey, cards);
-    } catch {
-      if (requestRef.current === request) toast.error(i18n.t('加载收藏列表失败'));
-    } finally {
-      if (requestRef.current === request) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, [allowExpired, cacheKey]);
+  useEffect(() => {
+    if (token) void loadStarredList({ returning: navigationType === 'POP' });
+  }, [token, navigationType]);
 
   useEffect(() => {
-    void loadStarred();
-    return () => { requestRef.current?.abort(); requestRef.current = undefined; };
-  }, [loadStarred]);
+    if (failed) toast.error(i18n.t('加载收藏列表失败'));
+  }, [failed]);
+
+  const openRepository = (repo: StarredCard) => {
+    navigate(`/repos/${repo.full_name}`, { state: { fromList: '/starred' } });
+  };
 
   const handleUnstar = async (repo: StarredCard) => {
     const [owner, name] = repo.full_name.split('/');
+    const token = getToken();
     setUnstarring(repo.id);
     try {
       await unstarRepo(owner, name);
-      setRepos((prev) => {
-        const updated = prev.filter((r) => r.id !== repo.id);
-        pageCache.set(cacheKey, updated);
-        return updated;
-      });
+      if (token !== getToken()) return;
+      removeStarredRepository(repo.id);
       toast.success(`已取消收藏 ${repo.full_name}`);
     } catch {
       toast.error(i18n.t('取消收藏失败'));
@@ -205,10 +162,10 @@ function StarredList({ accountId }: { accountId?: number }) {
           variant="ghost"
           size="sm"
           className="border border-border text-muted-foreground hover:bg-secondary h-8"
-          onClick={() => loadStarred(true)}
-          disabled={loading || refreshing}
+          onClick={() => loadStarredList({ force: true })}
+          disabled={loading || fetching}
         >
-          <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading || refreshing ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading || fetching ? 'animate-spin' : ''}`} />
           {i18n.t('刷新')}</Button>
       </div>
 
@@ -272,11 +229,11 @@ function StarredList({ accountId }: { accountId?: number }) {
                 role="button"
                 tabIndex={0}
                 className="px-4 py-3 hover:bg-secondary/30 transition-colors group cursor-pointer [content-visibility:auto] [contain-intrinsic-size:auto_84px]"
-                onClick={() => navigate(`/repos/${repo.full_name}`)}
+                onClick={() => openRepository(repo)}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    navigate(`/repos/${repo.full_name}`);
+                    openRepository(repo);
                   }
                 }}
               >

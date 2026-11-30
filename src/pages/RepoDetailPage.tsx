@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/tooltip';
 import {
   getRepo,
+  getOpenPullRequestCount,
   getReadme,
   getFileContent,
   getCommits,
@@ -80,6 +81,7 @@ export default function RepoDetailPage() {
   const { user: currentUser } = useAuth();
 
   const [repo, setRepo] = useState<GitHubRepo | null>(null);
+  const [openPulls, setOpenPulls] = useState<{ repository: string; count: number } | null>(null);
   const [readme, setReadme] = useState<string>('');
   // README 在仓库中的真实路径（Issue #21：用于解析正文里的相对链接/图片）
   const [readmePath, setReadmePath] = useState<string>('');
@@ -101,6 +103,15 @@ export default function RepoDetailPage() {
 
   // 判断当前用户是否为仓库所有者
   const isOwner = !!(currentUser && owner && currentUser.login.toLowerCase() === owner.toLowerCase());
+
+  useEffect(() => {
+    if (!owner || !repoName) return;
+    const controller = new AbortController();
+    void getOpenPullRequestCount(owner, repoName, controller.signal).then(count => {
+      if (!controller.signal.aborted) setOpenPulls({ repository: `${owner}/${repoName}`, count });
+    }).catch(() => { /* The repository navigation remains usable if PR data is unavailable. */ });
+    return () => controller.abort();
+  }, [owner, repoName]);
 
   useEffect(() => {
     if (!owner || !repoName) return;
@@ -522,7 +533,7 @@ export default function RepoDetailPage() {
           { label: i18n.t('Pages 部署'),      icon: Globe,          path: 'pages',         count: null,                   ownerOnly: true  },
           // ── 核心协作功能（所有人可见）──
           { label: 'Issues',          icon: AlertCircle,    path: 'issues',        count: repo.open_issues_count, ownerOnly: false },
-          { label: 'Pull Requests',   icon: GitPullRequest, path: 'pulls',         count: null,                   ownerOnly: false },
+          { label: 'Pull Requests',   icon: GitPullRequest, path: 'pulls',         count: openPulls?.repository === `${owner}/${repoName}` ? openPulls.count : null, ownerOnly: false },
           { label: i18n.t('提交历史'),        icon: Clock,          path: 'commits',       count: null,                   ownerOnly: false },
           { label: isOwner ? i18n.t('分支管理') : i18n.t('分支浏览'), icon: GitBranch, path: 'branches', count: null,             ownerOnly: false },
           { label: 'Actions',         icon: Play,           path: 'actions',       count: null,                   ownerOnly: false },

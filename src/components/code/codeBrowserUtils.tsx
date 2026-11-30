@@ -25,18 +25,6 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }
 
-// 将 base64 文件内容转为 data URI 用于图片预览
-export function base64ToDataUri(base64: string, filename: string): string {
-  const ext = filename.split('.').pop()?.toLowerCase() || '';
-  const mimeMap: Record<string, string> = {
-    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
-    gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
-    bmp: 'image/bmp', ico: 'image/x-icon',
-  };
-  const mime = mimeMap[ext] || 'image/png';
-  return `data:${mime};base64,${base64}`;
-}
-
 // 文件图标组件
 export function FileItemIcon({ filename, isDir, isOpen = false, size = 'w-4 h-4' }: {
   filename: string;

@@ -13,6 +13,8 @@ import rehypeRaw from 'rehype-raw';
 import type { Options as SanitizeSchema } from 'rehype-sanitize';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
+import IssueVideoAttachment from '@/components/common/IssueVideoAttachment';
+import { getIssueVideoAttachment } from '@/lib/repoFilePreview';
 
 export interface RepoLinkContext {
   owner: string;
@@ -28,6 +30,7 @@ interface MarkdownRendererProps {
   className?: string;
   /** 传入后启用「仓库相对路径」解析；不传则保持原有行为 */
   repoContext?: RepoLinkContext;
+  inlineIssueVideos?: boolean;
   /**
    * 页内锚点「能否处理」的判定（纯函数，不得有副作用）。
    *
@@ -219,6 +222,7 @@ export default function MarkdownRenderer({
   content,
   className,
   repoContext,
+  inlineIssueVideos,
   onAnchor,
   onAnchorClick,
 }: MarkdownRendererProps) {
@@ -243,6 +247,17 @@ export default function MarkdownRenderer({
           // 链接：外部新标签；仓库内文件/目录走应用内路由
           a: ({ href, children, node: _node, ...props }) => {
             const rawHref = typeof href === 'string' ? href : undefined;
+            const video = inlineIssueVideos && repoContext
+              ? getIssueVideoAttachment(rawHref, repoContext.owner, repoContext.repo)
+              : null;
+            if (video && repoContext) {
+              return (
+                <>
+                  <IssueVideoAttachment key={video.url} owner={repoContext.owner} repo={repoContext.repo} media={video} />
+                  <a href={video.url} target="_blank" rel="noopener noreferrer">{children}</a>
+                </>
+              );
+            }
 
             // 页内锚点优先：`#issuecomment-123`，或同仓库 issue 链接带的 hash。
             // 交给宿主处理，避免在 app 内点一下就跳出到浏览器。

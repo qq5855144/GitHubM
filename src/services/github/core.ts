@@ -373,7 +373,7 @@ function parseLinkHeader(link: string): Record<string, string> {
 export async function requestWithPagination<T>(
   path: string,
   options: RequestInit = {}
-): Promise<{ data: T[]; hasNextPage: boolean; totalCount?: number }> {
+): Promise<{ data: T[]; hasNextPage: boolean; totalCount?: number; lastPage?: number }> {
   const url = path.startsWith('http') ? path : `${BASE_URL}${path}`;
   const method = (options.method ?? 'GET').toUpperCase();
 
@@ -382,8 +382,8 @@ export async function requestWithPagination<T>(
     const cacheKey = buildCacheKey(url);
     // 1. TTL 缓存命中
     const fresh = options.cache === 'no-store';
-    const entry = fresh ? undefined : getCacheEntry<{ data: T[]; hasNextPage: boolean }>(cacheKey);
-    const cached = fresh ? null : getCached<{ data: T[]; hasNextPage: boolean }>(cacheKey);
+    const entry = fresh ? undefined : getCacheEntry<{ data: T[]; hasNextPage: boolean; lastPage?: number }>(cacheKey);
+    const cached = fresh ? null : getCached<{ data: T[]; hasNextPage: boolean; lastPage?: number }>(cacheKey);
     if (cached !== null) return cached;
 
     // 2. In-flight 合并（fetchUrl 可能附加 _t 绕过 GitHub CDN 强制缓存）
@@ -420,7 +420,9 @@ export async function requestWithPagination<T>(
       const data = await response.json() as T[];
       const linkHeader = response.headers.get('Link');
       const links = linkHeader ? parseLinkHeader(linkHeader) : {};
-      const result = { data, hasNextPage: !!links.next };
+      const lastPage = Number(links.last?.match(/[?&]page=(\d+)(?:&|$)/)?.[1]);
+      const result = { data, hasNextPage: !!links.next,
+        ...(Number.isSafeInteger(lastPage) && lastPage > 0 ? { lastPage } : {}) };
       if (!fresh && generation === authGeneration) setCached(cacheKey, result, response.headers.get('etag') ?? undefined, cacheTtlForUrl(url));
       return result;
     };

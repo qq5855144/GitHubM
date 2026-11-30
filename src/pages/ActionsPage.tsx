@@ -39,6 +39,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { confirmAction } from '@/components/ui/confirm-dialog';
 import {
   Select,
   SelectContent,
@@ -87,6 +88,7 @@ import {
 import {
   getWorkflows,
   getWorkflowRuns,
+  deleteWorkflowRun,
   triggerWorkflow,
   cancelWorkflowRun,
   rerunWorkflowRun,
@@ -1064,6 +1066,12 @@ export default function ActionsPage() {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
+  const repoKey = owner && repo ? `${owner}/${repo}` : '';
+  const [writableRepo, setWritableRepo] = useState('');
+  const [deletingRun, setDeletingRun] = useState<number | null>(null);
+  const pendingRunDeletion = useRef(false);
+  const runsRequest = useRef<AbortController | null>(null);
+  const canDeleteRuns = canManage || (repoKey !== '' && writableRepo === repoKey);
   const [triggering, setTriggering] = useState<number | null>(null);
   // 触发工作流 Dialog 状态
   const [triggerDialog, setTriggerDialog] = useState<GitHubWorkflow | null>(null);
@@ -1088,6 +1096,16 @@ export default function ActionsPage() {
   const [workflowInputValues, setWorkflowInputValues] = useState<Record<string, string>>({});
   const [loadingInputs, setLoadingInputs] = useState(false);
   const workflowInputRequestRef = useRef(0);
+
+  useEffect(() => {
+    if (!owner || !repo || canManage) return;
+    let cancelled = false;
+    void getRepo(owner, repo).then(info => {
+      const access = info.permissions;
+      if (!cancelled) setWritableRepo(access?.push || access?.maintain || access?.admin ? repoKey : '');
+    }).catch(() => { if (!cancelled) setWritableRepo(''); });
+    return () => { cancelled = true; };
+  }, [owner, repo, repoKey, canManage]);
 
   useEffect(() => {
     if (!owner || !repo) return;
@@ -1297,13 +1315,20 @@ export default function ActionsPage() {
     }
   };
 
-  const loadRuns = useCallback(async (pg = 1, append = false, silent = false) => {
+  const loadRuns = useCallback(async (pg = 1, append = false, silent = false, fresh = false) => {
     if (!owner || !repo) return;
+    if (silent && !fresh && runsRequest.current) return;
+    runsRequest.current?.abort();
+    const controller = new AbortController();
+    runsRequest.current = controller;
     if (!silent) setLoadingRuns(true);
     try {
       const wfId = selectedWorkflow !== 'all' ? selectedWorkflow : undefined;
       const status = statusFilter !== 'all' ? statusFilter : undefined;
-      const res = await getWorkflowRuns(owner, repo, { workflow_id: wfId, status, per_page: 20, page: pg });
+      const res = await getWorkflowRuns(owner, repo, {
+        workflow_id: wfId, status, per_page: 20, page: pg, fresh, signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       if (append) setRuns((prev) => [...prev, ...res.workflow_runs]);
       else setRuns(res.workflow_runs);
       const total = Number(res.total_count ?? 0);
@@ -1311,14 +1336,53 @@ export default function ActionsPage() {
       setHasMore(pg * 20 < total);
       setPage(pg);
     } catch (err) {
+      if (controller.signal.aborted) return;
       if (!silent) toast.error(i18n.t('加载运行记录失败'));
       console.error(err);
     } finally {
-      if (!silent) setLoadingRuns(false);
+      if (runsRequest.current === controller) {
+        runsRequest.current = null;
+        setLoadingRuns(false);
+      }
     }
   }, [owner, repo, selectedWorkflow, statusFilter]);
 
-  useEffect(() => { loadRuns(1); }, [loadRuns]);
+  const activeRunList = useRef<{ repoKey: string; refresh: typeof loadRuns } | null>(null);
+  useEffect(() => {
+    activeRunList.current = { repoKey, refresh: loadRuns };
+    void loadRuns(1);
+    return () => {
+      activeRunList.current = null;
+      runsRequest.current?.abort();
+      runsRequest.current = null;
+    };
+  }, [loadRuns, repoKey]);
+
+  const handleDeleteRun = async (run: GitHubWorkflowRun) => {
+    if (!owner || !repo || !canDeleteRuns || pendingRunDeletion.current) return;
+    pendingRunDeletion.current = true;
+    try {
+      const confirmed = await confirmAction({
+        title: i18n.t('删除运行记录'),
+        description: i18n.t('确定永久删除 {{name}} #{{number}}？', {
+          name: run.name, number: run.run_number,
+        }),
+      });
+      if (!confirmed || activeRunList.current?.repoKey !== repoKey) return;
+      setDeletingRun(run.id);
+      await deleteWorkflowRun(owner, repo, run.id);
+      if (activeRunList.current?.repoKey === repoKey) {
+        setRuns(previous => previous.filter(item => item.id !== run.id));
+        void activeRunList.current.refresh(1, false, true, true);
+      }
+      toast.success(i18n.t('运行记录已删除'));
+    } catch (error) {
+      toast.error(i18n.t('删除运行记录失败'), { description: error instanceof Error ? error.message : undefined });
+    } finally {
+      pendingRunDeletion.current = false;
+      if (activeRunList.current) setDeletingRun(null);
+    }
+  };
 
   const handleRunUpdate = useCallback((updated: GitHubWorkflowRun) => {
     setRuns((prev) => prev.map((item) => item.id === updated.id ? updated : item));
@@ -1623,35 +1687,45 @@ export default function ActionsPage() {
                 ) : (
                   <div className="divide-y divide-border">
                     {runs.map((run) => (
-                      <button
-                        key={run.id}
-                        type="button"
-                        className="w-full flex items-start gap-3 px-4 py-3 hover:bg-secondary/50 transition-colors text-left"
-                        onClick={() => {
-                          setSelectedRun(run);
-                          navigate(`/repos/${owner}/${repo}/actions/runs/${run.id}`);
-                        }}
-                      >
-                        <div className="mt-0.5 shrink-0">
-                          <RunStatusBadge status={run.status} conclusion={run.conclusion} />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">
-                            {run.name} <span className="text-muted-foreground font-normal">#{run.run_number}</span>
-                          </p>
-                          <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                            {run.head_commit?.message?.split('\n')[0]}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground flex-wrap">
-                            <span>{run.event}</span>
-                            <span>·</span>
-                            <code className="font-mono">{run.head_branch}</code>
-                            <span>·</span>
-                            <span>{formatRelativeTime(run.created_at)}</span>
-                            {run.status === 'completed' && <><span>·</span><span>{formatDuration(run.run_started_at || run.created_at, run.updated_at)}</span></>}
+                      <div key={run.id} className="flex items-center pr-2 hover:bg-secondary/50">
+                        <button
+                          type="button"
+                          className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left"
+                          onClick={() => {
+                            setSelectedRun(run);
+                            navigate(`/repos/${owner}/${repo}/actions/runs/${run.id}`);
+                          }}
+                        >
+                          <div className="mt-0.5 shrink-0">
+                            <RunStatusBadge status={run.status} conclusion={run.conclusion} />
                           </div>
-                        </div>
-                      </button>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-foreground truncate">
+                              {run.name} <span className="text-muted-foreground font-normal">#{run.run_number}</span>
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                              {run.head_commit?.message?.split('\n')[0]}
+                            </p>
+                            <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground flex-wrap">
+                              <span>{run.event}</span>
+                              <span>·</span>
+                              <code className="font-mono">{run.head_branch}</code>
+                              <span>·</span>
+                              <span>{formatRelativeTime(run.created_at)}</span>
+                              {run.status === 'completed' && <><span>·</span><span>{formatDuration(run.run_started_at || run.created_at, run.updated_at)}</span></>}
+                            </div>
+                          </div>
+                        </button>
+                        {canDeleteRuns && (
+                          <Button type="button" variant="ghost" size="icon"
+                            className="size-9 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            aria-label={i18n.t('删除运行记录 #{{number}}', { number: run.run_number })}
+                            title={i18n.t('删除运行记录')} disabled={deletingRun !== null}
+                            onClick={() => void handleDeleteRun(run)}>
+                            {deletingRun === run.id ? <Loader2 className="animate-spin" /> : <Trash2 aria-hidden="true" />}
+                          </Button>
+                        )}
+                      </div>
                     ))}
                   </div>
                 )}

@@ -5,6 +5,7 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import FileTree from '@/components/code/FileTree';
 import { FullscreenCodeEditor } from '@/components/code/FullscreenCodeEditor';
 import { EditorDraftsDialog } from '@/components/code/EditorDraftsDialog';
+import RepoFilePreview from '@/components/code/RepoFilePreview';
 import MainLayout from '@/components/layouts/MainLayout';
 import {
   ChevronRight,
@@ -29,7 +30,6 @@ import {
   FolderOpen,
   ClipboardCopy,
   Link,
-  Image as ImageIcon,
   Search,
   ChevronDown,
   PanelLeftOpen,
@@ -93,6 +93,8 @@ import {
 } from '@/components/ui/sheet';
 import {
   getRepoContents,
+  getGitBlobRaw,
+  getRepoFileRaw,
   getAllBranches,
   getRepo,
   updateFileContent,
@@ -106,9 +108,10 @@ import { useChatViewport } from '@/hooks/use-chat-viewport';
 import { isRepoOwner } from '@/lib/repoPermissions';
 import type { GitHubContent, GitHubBranch } from '@/types/types';
 import { toast } from 'sonner';
-import { decodeBase64Content, copyToClipboard } from '@/lib/utils';
-import { getFileIconInfo, isImageFile } from '@/components/common/FileIcon';
-import { fileToBase64, formatFileSize, base64ToDataUri, FileItemIcon, codeNavKey, getCodeNavStack, setCodeNavStack } from '@/components/code/codeBrowserUtils';
+import { copyToClipboard } from '@/lib/utils';
+import { getFileIconInfo } from '@/components/common/FileIcon';
+import { fileToBase64, formatFileSize, FileItemIcon, codeNavKey, getCodeNavStack, setCodeNavStack } from '@/components/code/codeBrowserUtils';
+import { decodePreviewText, FilePreviewTooLargeError, getPreviewMedia, isKnownBinaryFile, MAX_EDITABLE_FILE_BYTES, MAX_TEXT_PREVIEW_BYTES, readRepoPreviewBlob } from '@/lib/repoFilePreview';
 import { downloadGithubFile, downloadRepoDirectoryZip } from '@/lib/githubDownload';
 import { clearEditorDraft, readEditorDraft, saveEditorDraft, type EditorDraft } from '@/lib/editorDraft';
 import i18n from "@/i18n";
@@ -162,7 +165,8 @@ export default function CodeBrowserPage() {
   const canManage = isRepoOwner(owner, user?.login);
   const [contents, setContents] = useState<GitHubContent[]>([]);
   const [fileContent, setFileContent] = useState<string | null>(null);
-  const [fileBase64, setFileBase64] = useState<string | null>(null); // 原始 base64（用于图片）
+  const [previewMessage, setPreviewMessage] = useState<string>();
+  const [fileLoadError, setFileLoadError] = useState(false);
   const [currentFile, setCurrentFile] = useState<GitHubContent | null>(null);
   const [branches, setBranches] = useState<GitHubBranch[]>([]);
   const [currentBranch, setCurrentBranch] = useState<string>('');
@@ -187,6 +191,7 @@ export default function CodeBrowserPage() {
   const flushDraftRef = useRef<(() => boolean) | null>(null);
   const recoveryDraftWritten = useRef(false);
   const loadSequence = useRef(0);
+  const contentsRequest = useRef<AbortController | null>(null);
   const saveInProgress = useRef(false);
   const textFormat = useRef({ lineEnding: '\n', bom: false });
   const breadcrumbRef = useRef<HTMLDivElement | null>(null);
@@ -231,9 +236,6 @@ export default function CodeBrowserPage() {
   const [dirDownloading, setDirDownloading] = useState(false);
   const directoryDownload = useRef<AbortController | null>(null);
   const [dirProgress, setDirProgress] = useState<{ done: number; total: number } | null>(null);
-
-  // 判断当前文件是否是图片
-  const currentIsImage = currentFile ? isImageFile(currentFile.name) : false;
 
   const hasUnsavedChanges =
     actionMode === 'edit' &&
@@ -321,10 +323,14 @@ export default function CodeBrowserPage() {
 
   const loadContents = useCallback(async (discardDraftAndReload = false) => {
     if (!owner || !repo || !currentBranch || (draftBranch && currentBranch !== draftBranch)) return;
+    contentsRequest.current?.abort();
+    const controller = new AbortController();
+    contentsRequest.current = controller;
     const sequence = ++loadSequence.current;
     setLoading(true);
     setFileContent(null);
-    setFileBase64(null);
+    setPreviewMessage(undefined);
+    setFileLoadError(false);
     setCurrentFile(null);
     // 加载新路径时重置编辑器状态
     setCommitOpen(false);
@@ -334,7 +340,9 @@ export default function CodeBrowserPage() {
     setDraftRestored(null);
     setSaveConflict(null);
     try {
-      const data = await getRepoContents(owner, repo, filePath, currentBranch, { fresh: discardDraftAndReload });
+      const data = await getRepoContents(owner, repo, filePath, currentBranch, {
+        fresh: discardDraftAndReload, signal: controller.signal,
+      });
       if (sequence !== loadSequence.current) return;
       if (Array.isArray(data)) {
         const sorted = [...data].sort((a, b) => {
@@ -345,22 +353,24 @@ export default function CodeBrowserPage() {
         setContents(sorted);
       } else {
         setCurrentFile(data);
-        if (typeof data.content !== 'string' || data.encoding !== 'base64') return;
-        if (isImageFile(data.name)) {
-          setFileBase64(data.content.replace(/\s/g, ''));
-          return;
-        }
-
-        const decoded = decodeBase64Content(data.content);
-        // Keep the original line endings and UTF-8 BOM when saving the normalized editor text.
-        textFormat.current = {
-          lineEnding: decoded.includes('\r\n') ? '\r\n' : '\n',
-          bom: data.content.startsWith('77u/'),
-        };
-        const source = decoded.replace(/\r\n?/g, '\n');
-        if (source.includes('\0')) return;
+        if ((data.type !== 'file' && data.type !== 'symlink') || getPreviewMedia(data.name) || isKnownBinaryFile(data.name)) return;
+        const blob = await readRepoPreviewBlob(data, () => data.type === 'file' && data.sha
+          ? getGitBlobRaw(owner, repo, data.sha, token ?? '', controller.signal)
+          : getRepoFileRaw(owner, repo, data.path, currentBranch, controller.signal), MAX_TEXT_PREVIEW_BYTES);
+        const decoded = decodePreviewText(await blob.arrayBuffer());
+        if (sequence !== loadSequence.current || controller.signal.aborted || !decoded) return;
+        const source = decoded.text.replace(/\r\n?/g, '\n');
         setFileContent(source);
         if (!canManage || data.type !== 'file') return;
+        if (decoded.encoding !== 'utf-8' || blob.size > MAX_EDITABLE_FILE_BYTES) {
+          setPreviewMessage(i18n.t('此文本仅支持只读预览'));
+          return;
+        }
+        // Keep the original line endings and UTF-8 BOM when saving the normalized editor text.
+        textFormat.current = {
+          lineEnding: decoded.text.includes('\r\n') ? '\r\n' : '\n',
+          bom: decoded.bom,
+        };
 
         if (discardDraftAndReload) clearEditorDraft(owner, repo, currentBranch, data.path);
         const draft = readEditorDraft(owner, repo, currentBranch, data.path);
@@ -372,13 +382,16 @@ export default function CodeBrowserPage() {
         setActionMode('edit');
       }
     } catch (err) {
-      if (sequence !== loadSequence.current) return;
-      toast.error(i18n.t('加载文件内容失败'));
-      console.error(err);
+      if (sequence !== loadSequence.current || controller.signal.aborted) return;
+      if (err instanceof FilePreviewTooLargeError) {
+        setPreviewMessage(i18n.t('文件过大，请下载后查看'));
+      } else {
+        setFileLoadError(true);
+      }
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [owner, repo, filePath, currentBranch, canManage, draftBranch]);
+  }, [owner, repo, filePath, currentBranch, canManage, draftBranch, token]);
 
   const handleDownloadDirectory = useCallback(async (directory?: string) => {
     if (!owner || !repo || !currentBranch || directoryDownload.current) return;
@@ -516,7 +529,7 @@ export default function CodeBrowserPage() {
 
   useEffect(() => {
     void loadContents();
-    return () => { loadSequence.current++; };
+    return () => { loadSequence.current++; contentsRequest.current?.abort(); };
   }, [loadContents]);
 
   // 关闭操作：非编辑模式直接清理；编辑模式返回上级目录
@@ -865,18 +878,22 @@ export default function CodeBrowserPage() {
     toast.success(i18n.t('Raw 链接已复制'));
   };
 
+  const openCodePath = (path: string) => {
+    guardedNavigate(`/repos/${owner}/${repo}/code/${path.split('/').map(encodeURIComponent).join('/')}`);
+  };
+
   const pathParts = filePath ? filePath.split('/') : [];
 
   // 文件右键菜单项
   const FileContextMenuContent = ({ item }: { item: GitHubContent }) => (
     <ContextMenuContent className="bg-popover border-border w-48">
       <ContextMenuItem className="text-foreground cursor-pointer text-sm"
-        onClick={() => guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`)}>
+        onClick={() => openCodePath(item.path)}>
         <FileItemIcon filename={item.name} isDir={false} size="w-3.5 h-3.5 mr-2" />
         {i18n.t('查看文件')}</ContextMenuItem>
-      {canManage && !isImageFile(item.name) && (
+      {canManage && !getPreviewMedia(item.name) && !isKnownBinaryFile(item.name) && (
         <ContextMenuItem className="text-foreground cursor-pointer text-sm"
-          onClick={() => guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`)}>
+          onClick={() => openCodePath(item.path)}>
           <Pencil className="w-3.5 h-3.5 mr-2" />{i18n.t('编辑文件')}</ContextMenuItem>
       )}
       {item.download_url && (
@@ -917,7 +934,7 @@ export default function CodeBrowserPage() {
   const FolderContextMenuContent = ({ item }: { item: GitHubContent }) => (
     <ContextMenuContent className="bg-popover border-border w-52">
       <ContextMenuItem className="text-foreground cursor-pointer text-sm"
-        onClick={() => guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`)}>
+        onClick={() => openCodePath(item.path)}>
         <FolderOpen className="w-3.5 h-3.5 mr-2 text-yellow-400" />{i18n.t('打开文件夹')}</ContextMenuItem>
       <ContextMenuItem className="text-foreground cursor-pointer text-sm"
         onClick={() => void handleDownloadDirectory(item.path)}>
@@ -926,13 +943,13 @@ export default function CodeBrowserPage() {
       {canManage && (
         <>
           <ContextMenuItem className="text-foreground cursor-pointer text-sm"
-            onClick={() => { guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`); setTimeout(() => openAction('new-file'), 100); }}>
+            onClick={() => { openCodePath(item.path); setTimeout(() => openAction('new-file'), 100); }}>
             <FilePlus className="w-3.5 h-3.5 mr-2" />{i18n.t('新建文件')}</ContextMenuItem>
           <ContextMenuItem className="text-foreground cursor-pointer text-sm"
-            onClick={() => { guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`); setTimeout(() => openAction('new-folder'), 100); }}>
+            onClick={() => { openCodePath(item.path); setTimeout(() => openAction('new-folder'), 100); }}>
             <FolderPlus className="w-3.5 h-3.5 mr-2" />{i18n.t('新建子文件夹')}</ContextMenuItem>
           <ContextMenuItem className="text-foreground cursor-pointer text-sm"
-            onClick={() => { guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`); setTimeout(() => openAction('upload'), 100); }}>
+            onClick={() => { openCodePath(item.path); setTimeout(() => openAction('upload'), 100); }}>
             <Upload className="w-3.5 h-3.5 mr-2" />{i18n.t('上传文件')}</ContextMenuItem>
           <ContextMenuSeparator className="bg-border" />
         </>
@@ -1187,7 +1204,7 @@ export default function CodeBrowserPage() {
               onBranchChange={handleBranchChange}
               activePath={filePath || undefined}
               refreshKey={treeRefreshKey}
-              onFileClick={(item) => guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`)}
+              onFileClick={(item) => openCodePath(item.path)}
               onNewFile={(dirPath) => openAction('new-file', undefined, dirPath)}
               onNewFolder={(dirPath) => openAction('new-folder', undefined, dirPath)}
               onUpload={(dirPath) => { setPendingDirPath(dirPath); openAction('upload', undefined, dirPath); }}
@@ -1225,7 +1242,7 @@ export default function CodeBrowserPage() {
                 onBranchChange={(b) => { handleBranchChange(b); setTreeOpen(false); }}
                 activePath={filePath || undefined}
                 refreshKey={treeRefreshKey}
-                onFileClick={(item) => { guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`); setTreeOpen(false); }}
+                onFileClick={(item) => { openCodePath(item.path); setTreeOpen(false); }}
                 onNewFile={(dirPath) => { openAction('new-file', undefined, dirPath); setTreeOpen(false); }}
                 onNewFolder={(dirPath) => { openAction('new-folder', undefined, dirPath); setTreeOpen(false); }}
                 onUpload={(dirPath) => { setPendingDirPath(dirPath); openAction('upload', undefined, dirPath); setTreeOpen(false); }}
@@ -1487,55 +1504,26 @@ export default function CodeBrowserPage() {
             {[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-9 bg-muted rounded" />)}
           </div>
         ) : currentFile ? (
-          /* 文件内容 */
-          <div>
-            {/* 图片预览 */}
-            {currentIsImage && fileBase64 ? (
-              <div>
-                <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-secondary/30">
-                  <div className="flex items-center gap-2">
-                    <FileItemIcon filename={currentFile.name} isDir={false} size="w-4 h-4" />
-                    <span className="text-sm font-mono text-foreground">{currentFile.name}</span>
-                    <span className="text-xs text-muted-foreground">{formatFileSize(currentFile.size)}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="text-xs border-border text-muted-foreground px-1.5 py-0 h-4 flex items-center gap-1">
-                      <ImageIcon className="w-3 h-3" />{i18n.t('图片预览')}</Badge>
-                    {currentFile.download_url && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-muted-foreground hover:bg-secondary h-8"
-                        onClick={async () => {
-                          try {
-                            await downloadCodeFile(currentFile.download_url!, currentFile.name, token ?? '');
-                          } catch {
-                            toast.error(i18n.t('下载失败，请检查网络或权限'));
-                          }
-                        }}
-                      >
-                        <Download className="w-3.5 h-3.5 mr-1" />{i18n.t('下载')}</Button>
-                    )}
-                  </div>
-                </div>
-                <div className="p-6 flex flex-col items-center gap-4">
-                  <img
-                    src={base64ToDataUri(fileBase64, currentFile.name)}
-                    alt={currentFile.name}
-                    className="max-w-full max-h-[60vh] object-contain rounded-lg border border-border shadow-md"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {currentFile.name} · {formatFileSize(currentFile.size)}
-                  </p>
-                </div>
-              </div>
-            ) : fileContent !== null ? (
-              <div className="p-4 overflow-auto">
-                <pre className="text-xs font-mono whitespace-pre text-foreground/90">{fileContent}</pre>
-              </div>
-            ) : (
-              <p className="p-6 text-sm text-muted-foreground">{i18n.t('（无法解码文件内容）')}</p>
-            )}
+          <RepoFilePreview
+            key={`${owner}/${repo}:${currentBranch}:${currentFile.path}:${currentFile.sha}`}
+            file={currentFile}
+            owner={owner!}
+            repo={repo!}
+            branch={currentBranch}
+            token={token ?? ''}
+            source={fileContent}
+            message={fileLoadError ? i18n.t('加载文件内容失败') : previewMessage}
+            onRetry={fileLoadError ? () => void loadContents() : undefined}
+            onDownload={() => {
+              if (!currentFile.download_url) return;
+              void downloadCodeFile(currentFile.download_url, currentFile.name, token ?? '')
+                .catch(() => toast.error(i18n.t('下载失败，请检查网络或权限')));
+            }}
+          />
+        ) : fileLoadError ? (
+          <div className="space-y-3 py-12 text-center">
+            <p className="text-sm text-muted-foreground">{i18n.t('加载文件内容失败')}</p>
+            <Button variant="outline" size="sm" onClick={() => void loadContents()}>{i18n.t('重试')}</Button>
           </div>
         ) : (
           /* 目录列表 */
@@ -1561,7 +1549,7 @@ export default function CodeBrowserPage() {
                         <button
                           type="button"
                           className="flex-1 flex items-center gap-3 px-4 py-2.5 text-left min-w-0"
-                          onClick={() => guardedNavigate(`/repos/${owner}/${repo}/code/${item.path}`)}
+                          onClick={() => openCodePath(item.path)}
                         >
                           <FileItemIcon filename={item.name} isDir={isDir} size="w-4 h-4" />
                           <span className={`text-sm font-mono flex-1 min-w-0 truncate ${isDir ? 'text-foreground font-medium' : 'text-foreground/90'} group-hover:text-primary transition-colors`}>

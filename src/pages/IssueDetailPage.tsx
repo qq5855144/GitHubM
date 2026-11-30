@@ -630,7 +630,7 @@ export default function IssueDetailPage() {
         </div>
         <div className="p-4">
           {issue.body ? (
-            <MarkdownRenderer content={issue.body} repoContext={owner && repo ? { owner, repo } : undefined} />
+            <MarkdownRenderer content={issue.body} repoContext={owner && repo ? { owner, repo } : undefined} inlineIssueVideos />
           ) : (
             <p className="text-muted-foreground text-sm italic">{i18n.t('无描述')}</p>
           )}
@@ -692,7 +692,8 @@ export default function IssueDetailPage() {
             ) : hiddenComments.has(comment.id) ? (
               <p className="text-xs text-muted-foreground italic">{i18n.t('这条评论已被隐藏')}</p>
             ) : (
-              <MarkdownRenderer content={comment.body} repoContext={owner && repo ? { owner, repo } : undefined} onAnchor={handleAnchor} onAnchorClick={handleAnchorClick} />
+              <MarkdownRenderer content={comment.body} repoContext={owner && repo ? { owner, repo } : undefined}
+                inlineIssueVideos onAnchor={handleAnchor} onAnchorClick={handleAnchorClick} />
             )}
           </div>
           {editingCommentId !== comment.id && (

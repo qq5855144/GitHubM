@@ -9,7 +9,7 @@ function LocationProbe() {
   return <div data-testid="location">{`${location.pathname}${location.search}`}</div>;
 }
 
-function renderMarkdown(content: string) {
+function renderMarkdown(content: string, inlineIssueVideos = false) {
   return render(
     <MemoryRouter initialEntries={['/repos/octocat/Hello-World']}>
       <Routes>
@@ -19,6 +19,7 @@ function renderMarkdown(content: string) {
             <>
               <MarkdownRenderer
                 content={content}
+                inlineIssueVideos={inlineIssueVideos}
                 repoContext={{
                   owner: 'octocat',
                   repo: 'Hello-World',
@@ -77,6 +78,22 @@ describe('MarkdownRenderer README 语言切换', () => {
   it('移除 javascript: 链接', () => {
     const { container } = renderMarkdown('[bad](javascript:alert(1))');
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+  });
+
+  it('在 Issue 评论中播放仓库附件，并保留原始链接', () => {
+    const url = 'https://raw.githubusercontent.com/octocat/Hello-World/main/githubm-assets/issues/clip.mp4';
+    const { container } = renderMarkdown(`[clip.mp4](${url})`, true);
+    const video = container.querySelector('video');
+    expect(video?.getAttribute('src')).toBe(url);
+    expect(video?.hasAttribute('controls')).toBe(true);
+    expect(video?.hasAttribute('autoplay')).toBe(false);
+    expect(screen.getByRole('link', { name: 'clip.mp4' }).getAttribute('href')).toBe(url);
+  });
+
+  it('不会把第三方链接改成自动请求的 Issue 视频', () => {
+    const { container } = renderMarkdown('[clip.mp4](https://example.org/clip.mp4)', true);
+    expect(container.querySelector('video')).toBeNull();
+    expect(screen.getByRole('link', { name: 'clip.mp4' })).toBeTruthy();
   });
 
   it('保留 GFM 任务列表复选框', () => {

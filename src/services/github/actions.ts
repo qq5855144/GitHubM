@@ -36,7 +36,7 @@ export async function getWorkflows(
 export async function getWorkflowRuns(
   owner: string,
   repo: string,
-  params: { workflow_id?: number | string; status?: string; per_page?: number; page?: number } = {}
+  params: { workflow_id?: number | string; status?: string; per_page?: number; page?: number; fresh?: boolean; signal?: AbortSignal } = {}
 ): Promise<{ total_count: number; workflow_runs: import('@/types/types').GitHubWorkflowRun[] }> {
   const { workflow_id, status, per_page = 20, page = 1 } = params;
   const base = workflow_id
@@ -44,7 +44,7 @@ export async function getWorkflowRuns(
     : `/repos/${owner}/${repo}/actions/runs`;
   const qs = new URLSearchParams({ per_page: String(per_page), page: String(page) });
   if (status) qs.set('status', status);
-  return request(`${base}?${qs}`);
+  return request(`${base}?${qs}`, { cache: params.fresh ? 'no-store' : undefined, signal: params.signal });
 }
 
 export async function getWorkflowRun(
@@ -53,6 +53,10 @@ export async function getWorkflowRun(
   runId: number
 ): Promise<import('@/types/types').GitHubWorkflowRun> {
   return request(`/repos/${owner}/${repo}/actions/runs/${runId}`);
+}
+
+export async function deleteWorkflowRun(owner: string, repo: string, runId: number): Promise<void> {
+  await request<void>(`/repos/${owner}/${repo}/actions/runs/${runId}`, { method: 'DELETE' });
 }
 
 export async function triggerWorkflow(

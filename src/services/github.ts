@@ -650,13 +650,29 @@ export async function getRepoContents(
   repo: string,
   path = '',
   ref?: string,
-  options: { fresh?: boolean } = {},
+  options: { fresh?: boolean; signal?: AbortSignal } = {},
 ): Promise<GitHubContent | GitHubContent[]> {
   const queryParams = ref ? `?ref=${encodeURIComponent(ref)}` : '';
   const encodedPath = path ? `/${path.split('/').map(encodeURIComponent).join('/')}` : '';
   return request<GitHubContent | GitHubContent[]>(
     `/repos/${owner}/${repo}/contents${encodedPath}${queryParams}`,
-    options.fresh ? { cache: 'no-store' } : undefined,
+    options.fresh || options.signal ? { cache: options.fresh ? 'no-store' : undefined, signal: options.signal } : undefined,
+  );
+}
+
+export async function getRepoFileRaw(
+  owner: string,
+  repo: string,
+  path: string,
+  ref?: string,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const query = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+  const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+  return fetchWithResilience(
+    `${BASE_URL}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}${query}`,
+    { signal, headers: { ...buildHeaders(), Accept: 'application/vnd.github.raw+json' } },
+    'GET',
   );
 }
 

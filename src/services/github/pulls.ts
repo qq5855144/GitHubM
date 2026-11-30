@@ -14,8 +14,9 @@ export async function getPullRequests(
     base?: string;
     head?: string;
     fresh?: boolean;
+    signal?: AbortSignal;
   } = {}
-): Promise<{ data: GitHubPullRequest[]; hasNextPage: boolean }> {
+): Promise<{ data: GitHubPullRequest[]; hasNextPage: boolean; lastPage?: number }> {
   const {
     state = 'open',
     sort = 'created',
@@ -35,8 +36,23 @@ export async function getPullRequests(
 
   return requestWithPagination<GitHubPullRequest>(
     `/repos/${owner}/${repo}/pulls?${queryParams.toString()}`,
-    params.fresh ? { cache: 'no-store' } : undefined
+    { cache: params.fresh ? 'no-store' : undefined, signal: params.signal },
   );
+}
+
+export async function getOpenPullRequestCount(owner: string, repo: string, signal?: AbortSignal): Promise<number> {
+  const first = await getPullRequests(owner, repo, { state: 'open', per_page: 1, signal });
+  if (!first.hasNextPage) return first.data.length;
+  if (first.lastPage) return first.lastPage;
+  let count = 0;
+  let page = 1;
+  do {
+    const result = await getPullRequests(owner, repo, { state: 'open', per_page: 100, page, signal });
+    count += result.data.length;
+    if (!result.hasNextPage) return count;
+    page++;
+  } while (!signal?.aborted);
+  throw new DOMException('Aborted', 'AbortError');
 }
 
 /** 创建 Pull Request。 */

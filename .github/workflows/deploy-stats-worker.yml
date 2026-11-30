@@ -49,6 +49,14 @@ jobs:
         working-directory: worker
         run: npm install --no-audit --no-fund
 
+      - name: 创建附件存储桶
+        working-directory: worker
+        run: |
+          BUCKET="githubm-issue-attachments"
+          if ! npx wrangler r2 bucket info "$BUCKET" >/dev/null 2>&1; then
+            npx wrangler r2 bucket create "$BUCKET" --update-config=false
+          fi
+
       - name: 设置 Worker Secret
         working-directory: worker
         run: printf '%s' "$STATS_SECRET" | npx wrangler secret put STATS_SECRET

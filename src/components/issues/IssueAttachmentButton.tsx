@@ -2,7 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import { ExternalLink, Loader2, Paperclip } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { getIssueAttachmentTarget, uploadIssueAttachment, validateAttachment } from '@/lib/issueAttachments';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
+  AttachmentPolicyDenied, getIssueAttachmentRepository, getIssueAttachmentTarget,
+  uploadIssueAttachment, uploadIssueAttachmentToRepository, validateAttachment,
+} from '@/lib/issueAttachments';
 import { getToken } from '@/services/github';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
@@ -17,6 +24,8 @@ interface IssueAttachmentButtonProps {
   onUploadingChange: (busy: boolean) => void;
 }
 
+type RepositoryTarget = NonNullable<Awaited<ReturnType<typeof getIssueAttachmentRepository>>>;
+
 export default function IssueAttachmentButton({
   owner, repo, subjectId, webUrl, disabled, onInsert, onUploadingChange,
 }: IssueAttachmentButtonProps) {
@@ -24,6 +33,9 @@ export default function IssueAttachmentButton({
   const uploadRef = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
+  const [repositoryFallback, setRepositoryFallback] = useState<{
+    files: File[]; token: string; target: RepositoryTarget;
+  } | null>(null);
 
   useEffect(() => () => {
     if (!uploadRef.current) return;
@@ -47,8 +59,11 @@ export default function IssueAttachmentButton({
       if (invalid) toast.error(`${file.name}：${invalid}`);
       return !invalid;
     });
-    if (accepted.length === 0) return;
+    if (accepted.length > 0) await uploadFiles(accepted, token);
+  };
 
+  const uploadFiles = async (accepted: File[], token: string, repository?: RepositoryTarget) => {
+    if (disabled || uploadRef.current || token !== getToken()) return;
     const controller = new AbortController();
     const { signal } = controller;
     uploadRef.current = controller;
@@ -57,18 +72,33 @@ export default function IssueAttachmentButton({
     let uploaded = 0;
     let failed = 0;
     try {
-      const target = await getIssueAttachmentTarget(owner, repo, subjectId);
+      const upload = repository
+        ? (file: File) => uploadIssueAttachmentToRepository({ file, token, signal, target: repository })
+        : await getIssueAttachmentTarget(owner, repo, subjectId).then(target =>
+          (file: File) => uploadIssueAttachment({ file, target, token, signal }));
       for (let i = 0; i < accepted.length; i += 1) {
         if (signal.aborted || token !== getToken()) return;
         const file = accepted[i];
         setProgress({ current: i + 1, total: accepted.length });
         try {
-          const markdown = await uploadIssueAttachment({ file, target, token, signal });
+          const markdown = await upload(file);
           if (signal.aborted || token !== getToken()) return;
           onInsert(markdown);
           uploaded += 1;
         } catch (error) {
           if (signal.aborted || token !== getToken()) return;
+          if (error instanceof AttachmentPolicyDenied) {
+            const target = await getIssueAttachmentRepository(owner, repo).catch(() => null);
+            if (signal.aborted || token !== getToken()) return;
+            if (target) {
+              setRepositoryFallback({ files: accepted.slice(i), token, target });
+            } else {
+              toast.error(error.message, {
+                action: <a href={webUrl} target="_blank" rel="noopener noreferrer">{i18n.t('在 GitHub 网页上传附件')}</a>,
+              });
+            }
+            return;
+          }
           failed += 1;
           const reason = error instanceof Error ? error.message : i18n.t('上传失败');
           toast.error(`${file.name}：${reason}`);
@@ -122,6 +152,34 @@ export default function IssueAttachmentButton({
           <ExternalLink className="w-3.5 h-3.5" />
         </a>
       </Button>
+      <AlertDialog open={repositoryFallback !== null} onOpenChange={(open) => { if (!open) setRepositoryFallback(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{i18n.t('改为上传到仓库？')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {i18n.t('GitHub 拒绝了直传。改用仓库上传会提交文件到 {{branch}} 分支的 githubm-assets/issues/，单文件最多 8 MB。', {
+                branch: repositoryFallback?.target.branch,
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{i18n.t('取消')}</AlertDialogCancel>
+            <Button asChild variant="outline">
+              <a href={webUrl} target="_blank" rel="noopener noreferrer" onClick={() => setRepositoryFallback(null)}>
+                {i18n.t('在 GitHub 网页上传附件')}
+              </a>
+            </Button>
+            <AlertDialogAction onClick={() => {
+              if (repositoryFallback) {
+                const { files, token, target } = repositoryFallback;
+                void uploadFiles(files, token, target);
+              }
+            }}>
+              {i18n.t('提交附件到仓库')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

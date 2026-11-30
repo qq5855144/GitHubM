@@ -1,10 +1,11 @@
-import { getRepo, getToken } from '@/services/github';
+import { createFileContent, getRepo, getToken } from '@/services/github';
 import { getPreviewMedia } from '@/lib/repoFilePreview';
 import i18n from '@/i18n';
 
 const API_ORIGIN = 'https://api.github.com';
 const UPLOAD_POLICY = `${API_ORIGIN}/mobile/upload/policy`;
 const MIB = 1024 * 1024;
+const MAX_REPOSITORY_ATTACHMENT_SIZE = 8 * MIB;
 const ATTACHMENT_PATH = /^\/(?:user-attachments\/assets|[\w.-]+\/[\w.-]+\/assets\/\d+)\/[a-f\d-]+$/i;
 const S3_HOST = /^(?:[a-z\d.-]+\.)?s3(?:[.-][a-z\d-]+)*\.amazonaws\.com(?:\.cn)?$/i;
 
@@ -60,6 +61,55 @@ interface UploadPolicy {
   asset_upload_url?: string;
 }
 
+export class AttachmentPolicyDenied extends Error {
+  constructor(status: number) {
+    super(`${i18n.t('GitHub 拒绝了直传请求，请使用 GitHub 网页上传')}（HTTP ${status}）`);
+  }
+}
+
+export async function getIssueAttachmentRepository(owner: string, repo: string) {
+  const data = await getRepo(owner, repo);
+  return !data.archived && !data.disabled && data.permissions?.push && data.default_branch
+    ? { owner, repo, branch: data.default_branch }
+    : null;
+}
+
+export async function uploadIssueAttachmentToRepository({
+  file, target, token, signal,
+}: Omit<UploadAttachmentParams, 'target'> & { target: NonNullable<Awaited<ReturnType<typeof getIssueAttachmentRepository>>> }): Promise<string> {
+  ensureUploadSession(token, signal);
+  const invalid = validateAttachment(file);
+  if (invalid) throw new Error(invalid);
+  if (file.size > MAX_REPOSITORY_ATTACHMENT_SIZE) {
+    throw new Error(i18n.t('仓库上传最多支持 8 MB，请使用 GitHub 网页上传此文件'));
+  }
+  const { owner, repo, branch } = target;
+  const safeName = file.name.replace(/[^\w.-]+/g, '-');
+  const dot = safeName.lastIndexOf('.');
+  const shortName = dot > 0 ? safeName.slice(0, dot).slice(0, 70) + safeName.slice(dot, dot + 12) : safeName.slice(0, 70);
+  const path = `githubm-assets/issues/${crypto.randomUUID()}-${shortName}`;
+  const { fileToBase64 } = await import('@/components/code/codeBrowserUtils');
+  const content = await fileToBase64(file);
+  ensureUploadSession(token, signal);
+  try {
+    await createFileContent(owner, repo, path, {
+      message: `chore(assets): add Issue attachment ${shortName}`,
+      content,
+      branch,
+    });
+  } catch (error) {
+    const status = (error as { status?: number } | null)?.status;
+    if ([403, 404, 409, 422].includes(status ?? 0)) {
+      throw new Error(`${i18n.t('仓库拒绝写入附件，请检查令牌写权限和分支规则，或使用 GitHub 网页上传')}（HTTP ${status}）`);
+    }
+    throw error;
+  }
+  ensureUploadSession(token, signal);
+  const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${path}`;
+  // Legacy repository videos use labeled links so the repository media loader can resolve them.
+  return attachmentMarkdown(file.name, url, resolveMime(file), false);
+}
+
 function ensureUploadSession(token: string, signal: AbortSignal) {
   if (signal.aborted || token !== getToken()) throw new DOMException('Upload cancelled', 'AbortError');
 }
@@ -90,7 +140,8 @@ async function requireGitHubSuccess(response: Response, stage: 'policy' | 'confi
     throw new Error(i18n.t('GitHub 上传请求受限，请稍后重试'));
   }
   if ([403, 404].includes(response.status)) {
-    throw new Error(i18n.t('GitHub 拒绝了直传请求，请使用 GitHub 网页上传'));
+    if (stage === 'policy') throw new AttachmentPolicyDenied(response.status);
+    throw new Error(`${i18n.t('GitHub 未确认附件上传')}（HTTP ${response.status}）`);
   }
   const detail = await readJSON<{ message?: string; errors?: Array<{ field?: string }> }>(response);
   if (response.status === 413 || (Array.isArray(detail?.errors) && detail.errors.some(error => error?.field === 'size'))) {
@@ -101,8 +152,8 @@ async function requireGitHubSuccess(response: Response, stage: 'policy' | 'confi
   throw new Error(`${message}（${reason}）`);
 }
 
-function attachmentMarkdown(name: string, url: string, mime: string): string {
-  if (mime.startsWith('video/')) return url;
+function attachmentMarkdown(name: string, url: string, mime: string, nativeVideo = true): string {
+  if (nativeVideo && mime.startsWith('video/')) return url;
   const label = name.replace(/[\r\n]+/g, ' ').replace(/[\\[\]]/g, '\\$&');
   return `${mime.startsWith('image/') ? '!' : ''}[${label}](${url})`;
 }

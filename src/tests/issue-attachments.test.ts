@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getGitHubAttachmentUrl, getIssueAttachmentTarget, uploadIssueAttachment, validateAttachment } from '@/lib/issueAttachments';
+import {
+  AttachmentPolicyDenied, getGitHubAttachmentUrl, getIssueAttachmentRepository, getIssueAttachmentTarget,
+  uploadIssueAttachment, uploadIssueAttachmentToRepository, validateAttachment,
+} from '@/lib/issueAttachments';
 import { getAssetIcon } from '@/lib/assetIcon';
-import { getRepo } from '@/services/github';
+import { createFileContent, getRepo } from '@/services/github';
 
-vi.mock('@/services/github', () => ({ getToken: () => 'test-token', getRepo: vi.fn() }));
+vi.mock('@/services/github', () => ({ createFileContent: vi.fn(), getToken: () => 'test-token', getRepo: vi.fn() }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -95,12 +98,45 @@ describe('GitHub attachment upload', () => {
     const send = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 403 }));
     vi.stubGlobal('fetch', send);
     await expect(uploadIssueAttachment(upload)).rejects.toThrow('请使用 GitHub 网页上传');
+    await expect(Promise.reject(new AttachmentPolicyDenied(404))).rejects.toThrow('HTTP 404');
     expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('recognizes native links without trusting arbitrary hosts', () => {
     expect(getGitHubAttachmentUrl(url)).toBe(url);
     expect(getGitHubAttachmentUrl('https://github.com.evil.example' + new URL(url).pathname)).toBeNull();
+  });
+});
+
+describe('repository attachment fallback', () => {
+  const target = { owner: 'octocat', repo: 'demo', branch: 'main' };
+  const file = fakeFile('clip.mp4', 2, 'video/mp4');
+  const options = { file, target, token: 'test-token', signal: new AbortController().signal };
+
+  it('offers repository upload only to repository writers', async () => {
+    const data = { default_branch: 'main', permissions: { push: false } } as Awaited<ReturnType<typeof getRepo>>;
+    vi.mocked(getRepo).mockResolvedValueOnce(data).mockResolvedValueOnce({
+      ...data, permissions: { push: true, pull: true, admin: false },
+    });
+    await expect(getIssueAttachmentRepository('octocat', 'demo')).resolves.toBeNull();
+    await expect(getIssueAttachmentRepository('octocat', 'demo')).resolves.toEqual(target);
+  });
+
+  it('uploads through repository Contents with a link compatible with inline video', async () => {
+    await expect(uploadIssueAttachmentToRepository(options)).resolves.toMatch(
+      /^\[clip\.mp4\]\(https:\/\/raw\.githubusercontent\.com\/octocat\/demo\/main\/githubm-assets\/issues\/.+-clip\.mp4\)$/,
+    );
+    expect(createFileContent).toHaveBeenCalledWith('octocat', 'demo', expect.stringMatching(/\/issues\/.+-clip\.mp4$/),
+      expect.objectContaining({ content: 'AAA=', branch: 'main' }));
+  });
+
+  it('reports branch protection and skips oversized files', async () => {
+    await expect(uploadIssueAttachmentToRepository({
+      ...options, file: fakeFile('clip.mp4', 8 * 1024 * 1024 + 1),
+    })).rejects.toThrow('8 MB');
+    expect(createFileContent).not.toHaveBeenCalled();
+    vi.mocked(createFileContent).mockRejectedValueOnce(Object.assign(new Error('update blocked'), { status: 409 }));
+    await expect(uploadIssueAttachmentToRepository(options)).rejects.toThrow('HTTP 409');
   });
 });
 

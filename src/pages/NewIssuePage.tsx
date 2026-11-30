@@ -35,6 +35,7 @@ export default function NewIssuePage() {
   const [repoLabels, setRepoLabels] = useState<GitHubLabel[]>([]);
   const [repoMilestones, setRepoMilestones] = useState<GitHubMilestone[]>([]);
   const [creating, setCreating] = useState(false);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
 
   useEffect(() => {
     if (!owner || !repo) return;
@@ -51,7 +52,7 @@ export default function NewIssuePage() {
   }, [owner, repo]);
 
   const handleCreate = async () => {
-    if (!owner || !repo) return;
+    if (!owner || !repo || creating || uploadingAttachment) return;
     if (!title.trim()) {
       toast.error(i18n.t('请输入 Issue 标题'));
       return;
@@ -121,12 +122,13 @@ export default function NewIssuePage() {
 
         <div className="flex items-center gap-2 flex-wrap -mt-3">
           <IssueAttachmentButton
+            key={`${owner}/${repo}`}
             owner={owner || ''}
             repo={repo || ''}
             disabled={creating}
             onInsert={(markdown) => setBody((prev) => (prev.trim() ? `${prev}\n\n${markdown}` : markdown))}
+            onUploadingChange={setUploadingAttachment}
           />
-          <span className="text-[11px] text-muted-foreground">{i18n.t('附件会上传到仓库 githubm-assets/issues/ 并插入 Markdown')}</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -187,7 +189,7 @@ export default function NewIssuePage() {
             type="button"
             className="sm:flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
             onClick={handleCreate}
-            disabled={creating || !title.trim()}
+            disabled={creating || uploadingAttachment || !title.trim()}
           >
             {creating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
             {creating ? i18n.t('提交中...') : i18n.t('提交 Issue')}

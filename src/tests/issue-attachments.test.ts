@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { MAX_FILE_SIZE, formatFileSize, isImageAttachment, validateAttachment } from '@/lib/issueAttachments';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MAX_FILE_SIZE, formatFileSize, isImageAttachment, uploadIssueAttachment, validateAttachment } from '@/lib/issueAttachments';
 import { getAssetIcon } from '@/lib/assetIcon';
+import { createFileContent } from '@/services/github';
+
+vi.mock('@/services/github', () => ({ createFileContent: vi.fn(), getToken: () => 'test-token', getRepo: vi.fn() }));
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
 
 function fakeFile(name: string, size: number, type = ''): File {
   return new File([new Uint8Array(size)], name, { type });
@@ -34,6 +42,47 @@ describe('image detection fallback', () => {
   it('falls back to extension when mime is missing', () => {
     expect(isImageAttachment(fakeFile('shot.PNG', 10))).toBe(true);
     expect(isImageAttachment(fakeFile('report.pdf', 10))).toBe(false);
+  });
+});
+
+describe('Issue comment attachment storage', () => {
+  const file = fakeFile('图[片].png', 10);
+  const upload = {
+    owner: 'octocat', repo: 'hello-world', issueNumber: 42, file,
+    target: { hosted: true, canWrite: false, branch: 'main' },
+    token: 'test-token', signal: new AbortController().signal,
+  };
+  const path = '/v1/issue-attachments/c444d649-184b-46af-ad54-cbcff66e68a4/file.png';
+
+  it('uploads an image for a contributor without repository write permission', async () => {
+    const send = vi.fn(async () => Response.json({ path }, { status: 201 }));
+    vi.stubGlobal('fetch', send);
+    await expect(uploadIssueAttachment(upload)).resolves.toBe(
+      '![图\\[片\\].png](https://githubm-stats-pages.pages.dev' + path + ')',
+    );
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      pathname: '/v1/issue-attachments',
+      searchParams: expect.any(URLSearchParams),
+    }), expect.objectContaining({ method: 'POST', body: file, credentials: 'omit' }));
+    expect(createFileContent).not.toHaveBeenCalled();
+  });
+
+  it('keeps private contributor files out of public storage', async () => {
+    const send = vi.fn();
+    vi.stubGlobal('fetch', send);
+    await expect(uploadIssueAttachment({
+      ...upload, target: { ...upload.target, hosted: false },
+    })).rejects.toThrow('上传私有仓库附件需要仓库写入权限');
+    expect(send).not.toHaveBeenCalled();
+    expect(createFileContent).not.toHaveBeenCalled();
+  });
+
+  it('leaves existing repository uploads available when the Worker is not deployed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'not_found' }, { status: 404 })));
+    await expect(uploadIssueAttachment({
+      ...upload, target: { ...upload.target, canWrite: true },
+    })).resolves.toContain('https://raw.githubusercontent.com/octocat/hello-world/main/githubm-assets/issues/');
+    expect(createFileContent).toHaveBeenCalledOnce();
   });
 });
 

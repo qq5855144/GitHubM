@@ -14,6 +14,7 @@ import type { Options as SanitizeSchema } from 'rehype-sanitize';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import IssueVideoAttachment from '@/components/common/IssueVideoAttachment';
+import { getHostedIssueVideo } from '@/lib/issueAttachments';
 import { getIssueVideoAttachment } from '@/lib/repoFilePreview';
 
 export interface RepoLinkContext {
@@ -247,6 +248,22 @@ export default function MarkdownRenderer({
           // 链接：外部新标签；仓库内文件/目录走应用内路由
           a: ({ href, children, node: _node, ...props }) => {
             const rawHref = typeof href === 'string' ? href : undefined;
+            const hostedVideo = inlineIssueVideos ? getHostedIssueVideo(rawHref) : null;
+            if (hostedVideo) {
+              return (
+                <>
+                  <video
+                    aria-label={hostedVideo.filename}
+                    className="my-2 block max-h-[65dvh] w-full max-w-2xl rounded-lg bg-black"
+                    controls
+                    playsInline
+                    preload="none"
+                    src={hostedVideo.url}
+                  />
+                  <a href={hostedVideo.url} target="_blank" rel="noopener noreferrer">{children}</a>
+                </>
+              );
+            }
             const video = inlineIssueVideos && repoContext
               ? getIssueVideoAttachment(rawHref, repoContext.owner, repoContext.repo)
               : null;

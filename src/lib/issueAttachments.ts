@@ -1,8 +1,8 @@
-// Issue 附件上传：把图片 / 文件写进仓库，返回可直接插入正文的 Markdown。
-// GitHub 没有对 PAT 开放的 issue 附件接口（网页上传走的是带 session 的 assets 端点，PAT 调用返回 404），
-// 所以这里用仓库 contents API 落盘，再引用 raw 地址。
-import { createFileContent, getRepo } from '@/services/github';
+import { createFileContent, getRepo, getToken } from '@/services/github';
 import i18n from '@/i18n';
+import {
+  getHostedAttachmentMime, getIssueAttachmentKey, ISSUE_ATTACHMENT_ROUTE, MAX_HOSTED_ISSUE_ATTACHMENT_BYTES,
+} from './issueAttachmentFormat';
 
 /**
  * 单文件上限。
@@ -12,6 +12,21 @@ import i18n from '@/i18n';
  */
 export const MAX_FILE_SIZE = 8 * 1024 * 1024;
 const ASSET_DIR = 'githubm-assets/issues';
+const HOSTED_ORIGIN = 'https://githubm-stats-pages.pages.dev';
+const ATTACHMENT_SERVICE_ORIGIN = import.meta.env.VITE_ISSUE_ATTACHMENTS_API_URL?.trim().replace(/\/+$/, '') || HOSTED_ORIGIN;
+
+export function getHostedIssueVideo(href: string | undefined) {
+  if (!href) return null;
+  try {
+    const url = new URL(href);
+    if (url.username || url.password || (url.origin !== HOSTED_ORIGIN && url.origin !== ATTACHMENT_SERVICE_ORIGIN)) return null;
+    const key = getIssueAttachmentKey(url.pathname);
+    if (!key || !getHostedAttachmentMime(key).startsWith('video/')) return null;
+    return { url: url.href, filename: key.split('/')[1] };
+  } catch {
+    return null;
+  }
+}
 
 /** 浏览器未给出 file.type 时，用扩展名兜底判断是否图片 */
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif']);
@@ -97,48 +112,100 @@ export function formatFileSize(bytes: number): string {
  * 上传前的本地校验，返回错误文案；通过校验返回 null。
  * 这里把可能失败的原因尽量前置，避免用户等上传完才看到错误。
  */
-export function validateAttachment(file: File): string | null {
+export function validateAttachment(file: File, sizeLimit = MAX_FILE_SIZE): string | null {
   if (!file.name || file.name.trim().length === 0) return i18n.t('文件名无效，请重命名后再上传');
   if (file.size === 0) return i18n.t('文件内容为空，无法上传');
-  if (file.size > MAX_FILE_SIZE) {
-    return i18n.t('文件超过 {{size}}，请压缩后再上传', { size: formatFileSize(MAX_FILE_SIZE) });
+  if (file.size > sizeLimit) {
+    return i18n.t('文件超过 {{size}}，请压缩后再上传', { size: formatFileSize(sizeLimit) });
   }
   return null;
 }
 
-export interface UploadAttachmentParams {
+interface UploadAttachmentParams {
   owner: string;
   repo: string;
+  issueNumber?: number;
   file: File;
-  /** 默认用仓库默认分支 */
-  branch?: string;
+  target: IssueAttachmentTarget;
+  token: string;
+  signal: AbortSignal;
 }
 
-/** 上传单个附件，返回 Markdown 片段（图片为 ![]()，其余为 []()） */
-export async function uploadIssueAttachment({ owner, repo, file, branch }: UploadAttachmentParams): Promise<string> {
-  if (!owner || !repo) throw new Error(i18n.t('缺少仓库信息'));
+interface IssueAttachmentTarget {
+  hosted: boolean;
+  canWrite: boolean;
+  branch: string;
+}
+
+export async function getIssueAttachmentTarget(owner: string, repo: string): Promise<IssueAttachmentTarget> {
+  const data = await getRepo(owner, repo);
+  return {
+    hosted: data.private === false && data.visibility !== 'internal',
+    canWrite: data.permissions?.push === true,
+    branch: data.default_branch,
+  };
+}
+
+function attachmentMarkdown(name: string, url: string, inlineImage: boolean): string {
+  const label = name.replace(/[\r\n]+/g, ' ').replace(/[\\[\]]/g, '\\$&');
+  return `${inlineImage ? '!' : ''}[${label}](${url})`;
+}
+
+function ensureUploadSession(token: string, signal: AbortSignal) {
+  if (signal.aborted || token !== getToken()) throw new DOMException('Upload cancelled', 'AbortError');
+}
+
+async function uploadHostedAttachment({
+  owner, repo, issueNumber, file, token, signal,
+}: UploadAttachmentParams): Promise<string | null> {
+  const invalid = validateAttachment(file, MAX_HOSTED_ISSUE_ATTACHMENT_BYTES);
+  if (invalid) throw new Error(invalid);
+  const url = new URL(ISSUE_ATTACHMENT_ROUTE, ATTACHMENT_SERVICE_ORIGIN);
+  url.search = new URLSearchParams({ owner, repo, name: file.name, size: String(file.size) }).toString();
+  if (issueNumber !== undefined) url.searchParams.set('issue', String(issueNumber));
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
+    credentials: 'omit',
+    redirect: 'error',
+    body: file,
+    signal,
+  });
+  const payload = await response.json().catch(() => null) as { path?: string; error?: string } | null;
+  if ((response.status === 404 && payload?.error === 'not_found')
+    || (response.status === 503 && payload?.error === 'storage_unavailable')) return null;
+  if (response.status === 401) throw new Error(i18n.t('GitHub 登录已失效，请重新登录'));
+  if (response.status === 429) throw new Error(i18n.t('已达今日附件上传额度，请稍后重试'));
+  if (response.status === 403 || response.status === 404) throw new Error(i18n.t('当前议题不允许上传公开附件'));
+  if (response.status === 413) {
+    throw new Error(i18n.t('文件超过 {{size}}，请压缩后再上传', { size: formatFileSize(MAX_HOSTED_ISSUE_ATTACHMENT_BYTES) }));
+  }
+  const path = payload?.path;
+  if (!response.ok || !path || !getIssueAttachmentKey(path)) throw new Error(i18n.t('附件上传失败，请稍后重试'));
+  return attachmentMarkdown(file.name, new URL(path, url).href, getHostedAttachmentMime(path).startsWith('image/'));
+}
+
+export async function uploadIssueAttachment(params: UploadAttachmentParams): Promise<string> {
+  const { owner, repo, file, target, signal, token } = params;
+  ensureUploadSession(token, signal);
+  if (target.hosted) {
+    const hosted = await uploadHostedAttachment(params);
+    if (hosted) return hosted;
+    if (!target.canWrite) throw new Error(i18n.t('公开附件服务暂不可用，请稍后重试'));
+  }
+  if (!target.canWrite) throw new Error(i18n.t('上传私有仓库附件需要仓库写入权限'));
   const invalid = validateAttachment(file);
   if (invalid) throw new Error(invalid);
-
-  let targetBranch = branch;
-  if (!targetBranch) {
-    const repoData = await getRepo(owner, repo);
-    targetBranch = repoData?.default_branch || 'main';
-  }
-
   const suffix = Math.random().toString(36).slice(2, 7);
   const path = `${ASSET_DIR}/${timestamp()}-${suffix}-${sanitizeName(file.name)}`;
   const content = await fileToBase64(file);
+  ensureUploadSession(token, signal);
   await createFileContent(owner, repo, path, {
     message: `chore(assets): 上传 Issue 附件 ${file.name}`,
     content,
-    branch: targetBranch,
+    branch: target.branch,
   });
 
-  const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(targetBranch)}/${encodePath(path)}`;
-  const label = file.name.replace(/\]/g, '\\]');
-  return isImageAttachment(file) ? `![${label}](${rawUrl})` : `[${label}](${rawUrl})`;
+  const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(target.branch)}/${encodePath(path)}`;
+  return attachmentMarkdown(file.name, rawUrl, isImageAttachment(file));
 }
-
-/** 供 UI 展示的提示文案 */
-export const ATTACHMENT_HINT = `附件会上传到仓库 ${ASSET_DIR}/ 并插入 Markdown`;

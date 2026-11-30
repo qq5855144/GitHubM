@@ -3,6 +3,10 @@ main = "src/index.ts"
 compatibility_date = "2026-01-01"
 workers_dev = true
 
+[[r2_buckets]]
+binding = "ISSUE_ATTACHMENTS"
+bucket_name = "githubm-issue-attachments"
+
 [[durable_objects.bindings]]
 name = "STATS"
 class_name = "StatsCounter"

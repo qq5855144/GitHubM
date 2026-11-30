@@ -1,6 +1,13 @@
 name: Deploy Stats Worker
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - 'stats-pages/**'
+      - 'src/lib/issueAttachmentFormat.ts'
+      - '.github/workflows/deploy-stats-worker.yml'
   workflow_dispatch:
 
 permissions:
@@ -66,15 +73,13 @@ jobs:
         run: npx --yes wrangler@4 pages deploy public --project-name githubm-stats-pages --branch main --commit-dirty=true
 
       - name: 验证健康检查
+        env:
+          STATS_API_URL: ${{ vars.VITE_STATS_API_URL }}
         run: |
-          URL="${{ vars.VITE_STATS_API_URL }}"
-          if [ -z "$URL" ]; then
-            URL="${{ steps.deploy.outputs.url }}"
-          fi
-          if [ -z "$URL" ]; then
-            echo "未配置 VITE_STATS_API_URL，且未从部署日志识别 Worker URL"
-            exit 1
-          fi
-          curl -fsS --retry 5 --retry-delay 3 "$URL/health"
+          set -o pipefail
+          PAGES_URL="https://githubm-stats-pages.pages.dev"
+          URL="${STATS_API_URL:-$PAGES_URL}"
+          curl -fsS --retry 5 --retry-delay 3 "${URL%/}/health"
           echo
+          curl -fsS --retry 5 --retry-delay 3 "$PAGES_URL/v1/issue-attachments" | jq -e '.available == true'
           echo "Worker URL: $URL"

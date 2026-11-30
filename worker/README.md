@@ -17,6 +17,15 @@
 | POST | `/v1/hit` | GitHub Token | 上报一次访问 |
 | GET | `/v1/summary?days=7` | GitHub Token | 读取统计 |
 | GET | `/v1/export?days=365` | `STATS_SECRET` | 私有仓库归档导出 |
+| GET | `/v1/issue-attachments` | 无 | 查询公开附件存储是否已启用 |
+| POST | `/v1/issue-attachments` | GitHub Token | 为公开仓库的 Issue 上传文件 |
+| GET / HEAD | `/v1/issue-attachments/<id>/<filename>` | 无 | 读取公开附件，视频支持 Range |
+
+## Issue 附件
+
+已登录用户可从 GitHubM 为公开仓库的 Issue 或评论上传附件。Worker 通过 GitHub API 校验用户身份和议题状态，将文件保存在 R2。单文件最多 25 MB，每个 GitHub 账号每天最多上传 100 个文件、合计 250 MB。公开附件可直接通过链接访问，仓库切为私有后需要从 R2 删除曾公开上传的附件，才能撤销这些链接。私有和内部仓库的附件继续使用仓库文件 API。
+
+官方构建默认连接下方的 Pages 入口。自建时可在前端构建中设置 `VITE_ISSUE_ATTACHMENTS_API_URL` 指向自己部署的 HTTPS 源。
 
 ## 环境变量 / Secret
 
@@ -39,6 +48,9 @@ GitHub Actions 工作流：`.github/workflows/deploy-stats-worker.yml`
 Cloudflare API Token 需要：
 
 - Account → Workers Scripts → Edit
+- Account → Workers R2 Storage → Edit（首次创建 R2 存储桶时需要）
+
+在 Cloudflare 账号启用 R2。Worker 绑定使用 `githubm-issue-attachments` 存储桶。可提前创建存储桶，也可以让 Wrangler 在部署时创建。部署后 `GET /v1/issue-attachments` 应返回 `{"available":true}`。
 
 本地部署：
 

@@ -96,6 +96,15 @@ describe('MarkdownRenderer README 语言切换', () => {
     expect(screen.getByRole('link', { name: 'clip.mp4' })).toBeTruthy();
   });
 
+  it('在评论区播放托管附件，并保留文件链接', () => {
+    const url = 'https://githubm-stats-pages.pages.dev/v1/issue-attachments/c444d649-184b-46af-ad54-cbcff66e68a4/clip.mp4';
+    const { container } = renderMarkdown(`[录屏](${url})`, true);
+    const video = container.querySelector('video');
+    expect(video?.getAttribute('src')).toBe(url);
+    expect(video?.getAttribute('preload')).toBe('none');
+    expect(screen.getByRole('link', { name: '录屏' })).toHaveAttribute('href', url);
+  });
+
   it('保留 GFM 任务列表复选框', () => {
     const { container } = renderMarkdown('- [x] done\n- [ ] todo');
     const boxes = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');

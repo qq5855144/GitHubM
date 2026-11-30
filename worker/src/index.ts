@@ -9,8 +9,17 @@
  * - 私有仓库通过 /v1/export 拉取每日快照归档
  */
 
+import { ISSUE_ATTACHMENT_ROUTE } from '../../src/lib/issueAttachmentFormat';
+import {
+  attachmentQuotaDay,
+  ISSUE_ATTACHMENT_DAILY_BYTES,
+  ISSUE_ATTACHMENT_DAILY_FILES,
+  routeIssueAttachment,
+} from './issueAttachments';
+
 export interface Env {
   STATS: DurableObjectNamespace;
+  ISSUE_ATTACHMENTS?: R2Bucket;
   /** 同时用于用户 ID 哈希盐和 /v1/export 鉴权 */
   STATS_SECRET: string;
 }
@@ -351,9 +360,27 @@ async function handleAchievements(request: Request, env: Env): Promise<Response>
 }
 
 async function route(request: Request, env: Env): Promise<Response> {
-  if (request.method === 'OPTIONS') return emptyCors();
-
   const url = new URL(request.url);
+  if (url.pathname === ISSUE_ATTACHMENT_ROUTE || url.pathname.startsWith(`${ISSUE_ATTACHMENT_ROUTE}/`)) {
+    return routeIssueAttachment(request, url, {
+      bucket: env.ISSUE_ATTACHMENTS,
+      authenticate: async (uploadRequest) => {
+        if (!env.STATS_SECRET || env.STATS_SECRET.length < 16) return null;
+        const user = await authenticate(uploadRequest);
+        return user ? userIdHash(user, env) : null;
+      },
+      reserveQuota: async (userHash, bytes) => {
+        const response = await getCounter(env).fetch('https://stats.internal/issue-attachment-quota', {
+          method: 'POST',
+          body: JSON.stringify({ userHash, bytes }),
+        });
+        if (response.status === 429) return false;
+        if (!response.ok) throw new Error('Issue attachment quota check failed');
+        return true;
+      },
+    });
+  }
+  if (request.method === 'OPTIONS') return emptyCors();
   if (url.pathname === '/health' && request.method === 'GET') {
     return json({ ok: true, service: 'githubm-stats' });
   }
@@ -397,6 +424,14 @@ export class StatsCounter {
         fetched_at INTEGER NOT NULL
       );
     `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS issue_attachment_quota (
+        user_id_hash TEXT PRIMARY KEY,
+        day INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        files INTEGER NOT NULL
+      );
+    `);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -415,6 +450,9 @@ export class StatsCounter {
     }
     if (url.pathname === '/achievements/put' && request.method === 'POST') {
       return this.handleAchievementPut(request);
+    }
+    if (url.pathname === '/issue-attachment-quota' && request.method === 'POST') {
+      return this.handleAttachmentQuota(request);
     }
     return internalJson({ ok: false, error: 'not_found' }, 404);
   }
@@ -543,11 +581,31 @@ export class StatsCounter {
     return internalJson({ ok: true });
   }
 
+  private async handleAttachmentQuota(request: Request): Promise<Response> {
+    const { userHash, bytes } = await request.json() as { userHash: string; bytes: number };
+    if (!/^[a-f0-9]{64}$/.test(userHash) || !Number.isSafeInteger(bytes)
+      || bytes < 1 || bytes > ISSUE_ATTACHMENT_DAILY_BYTES) {
+      return internalJson({ error: 'invalid_quota_request' }, 400);
+    }
+    const reserved = this.sql.exec(
+      `INSERT INTO issue_attachment_quota (user_id_hash, day, bytes, files) VALUES (?, ?, ?, 1)
+       ON CONFLICT(user_id_hash) DO UPDATE SET
+         day = excluded.day,
+         bytes = CASE WHEN excluded.day = day THEN bytes + excluded.bytes ELSE excluded.bytes END,
+         files = CASE WHEN excluded.day = day THEN files + 1 ELSE 1 END
+       WHERE excluded.day > day OR (bytes + excluded.bytes <= ? AND files < ?)
+       RETURNING files`,
+      userHash, attachmentQuotaDay(), bytes, ISSUE_ATTACHMENT_DAILY_BYTES, ISSUE_ATTACHMENT_DAILY_FILES,
+    ).toArray().length > 0;
+    return internalJson({ ok: reserved }, reserved ? 200 : 429);
+  }
+
   private handleCleanup(): Response {
     this.sql.exec(
       `DELETE FROM last_hits WHERE last_at < ?`,
       Date.now() - 7 * 24 * 60 * 60 * 1000,
     );
+    this.sql.exec('DELETE FROM issue_attachment_quota WHERE day < ?', attachmentQuotaDay());
     return internalJson({ ok: true });
   }
 }

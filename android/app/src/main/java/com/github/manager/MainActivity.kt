@@ -161,17 +161,18 @@ class MainActivity : AppCompatActivity() {
     private var pendingDownloadUrl: String = ""
     private var pendingDownloadFileName: String = ""
     private var pendingDownloadToken: String = ""
+    private var pendingDownloadProxy: String = ""
 
     private val writeStoragePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             Toast.makeText(this, "准备加速下载：$pendingDownloadFileName", Toast.LENGTH_SHORT).show()
-            startDownloadService(pendingDownloadUrl, pendingDownloadFileName, pendingDownloadToken)
+            startDownloadService(pendingDownloadUrl, pendingDownloadFileName, pendingDownloadToken, pendingDownloadProxy)
         } else {
             Toast.makeText(this, "存储权限被拒绝，无法保存文件", Toast.LENGTH_LONG).show()
         }
-        pendingDownloadUrl = ""; pendingDownloadFileName = ""; pendingDownloadToken = ""
+        pendingDownloadUrl = ""; pendingDownloadFileName = ""; pendingDownloadToken = ""; pendingDownloadProxy = ""
     }
 
     // ── 通知权限 ────────────────────────────────────────────────
@@ -397,6 +398,13 @@ class MainActivity : AppCompatActivity() {
         fun downloadFile(url: String, fileName: String, token: String) {
             runOnUiThread {
                 checkStoragePermissionAndDownload(url, fileName, token)
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadFileWithFallback(proxyUrl: String, directUrl: String, fileName: String, token: String) {
+            runOnUiThread {
+                checkStoragePermissionAndDownload(directUrl, fileName, token, proxyUrl)
             }
         }
 
@@ -1193,7 +1201,7 @@ class MainActivity : AppCompatActivity() {
             val url = intent.getStringExtra("url") ?: return
             val fileName = intent.getStringExtra("fileName") ?: return
             val token = intent.getStringExtra("token") ?: ""
-            checkStoragePermissionAndDownload(url, fileName, token)
+            checkStoragePermissionAndDownload(url, fileName, token, intent.getStringExtra("proxyUrl") ?: "")
         }
     }
 
@@ -1707,7 +1715,7 @@ class MainActivity : AppCompatActivity() {
 
     // ── 下载流程 ────────────────────────────────────────────────────
 
-    private fun checkStoragePermissionAndDownload(url: String, fileName: String, token: String) {
+    private fun checkStoragePermissionAndDownload(url: String, fileName: String, token: String, proxyUrl: String = "") {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -1721,22 +1729,24 @@ class MainActivity : AppCompatActivity() {
                 pendingDownloadUrl = url
                 pendingDownloadFileName = fileName
                 pendingDownloadToken = token
+                pendingDownloadProxy = proxyUrl
                 writeStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                 return
             }
         }
         
         Toast.makeText(this, "准备加速下载：$fileName", Toast.LENGTH_SHORT).show()
-        startDownloadService(url, fileName, token)
+        startDownloadService(url, fileName, token, proxyUrl)
     }
 
     /** 启动前台下载服务，确保 APP 退到后台后下载不中断 */
-    private fun startDownloadService(url: String, fileName: String, token: String) {
+    private fun startDownloadService(url: String, fileName: String, token: String, proxyUrl: String) {
         val intent = Intent(this, DownloadService::class.java).apply {
             action = DownloadService.ACTION_START
             putExtra("url", url)
             putExtra("fileName", fileName)
             putExtra("token", token)
+            putExtra("proxyUrl", proxyUrl)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)

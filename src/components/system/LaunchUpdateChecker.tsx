@@ -16,7 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import MarkdownRenderer from '@/components/common/MarkdownRenderer';
-import { downloadGithubFile, isDownloadProxyEnabled } from '@/lib/githubDownload';
+import { downloadGithubFile } from '@/lib/githubDownload';
 import { getSecureItem } from '@/lib/secureStorage';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
@@ -41,7 +41,6 @@ interface UpdateInfo {
 
 interface AndroidUpdateBridge {
   checkUpdate?: () => void;
-  downloadFile?: (url: string, filename: string, token: string) => void;
 }
 
 function normalizeVersion(version: string): string {
@@ -192,28 +191,10 @@ export default function LaunchUpdateChecker() {
     setDownloading(true);
     const filename = updateInfo.downloadUrl.split('/').pop() || `github-manager-v${updateInfo.version}.apk`;
     const authToken = token || getSecureItem('github_manager_token') || '';
-    const bridge = (window as unknown as { AndroidBridge?: AndroidUpdateBridge }).AndroidBridge;
-
     try {
-      if (isDownloadProxyEnabled()) {
-        try {
-          await downloadGithubFile(updateInfo.downloadUrl, filename, authToken);
-          toast.success(i18n.t('已开始下载更新'));
-          setOpen(false);
-          return;
-        } catch {
-          // 代理失败时回退原生下载
-        }
-      }
-
-      if (bridge?.downloadFile) {
-        bridge.downloadFile(updateInfo.downloadUrl, filename, authToken);
-        toast.success(i18n.t('已开始下载更新'));
-        setOpen(false);
-      } else {
-        window.open(updateInfo.downloadUrl, '_blank', 'noopener,noreferrer');
-        setOpen(false);
-      }
+      await downloadGithubFile(updateInfo.downloadUrl, filename, authToken, { browserUrl: updateInfo.downloadUrl });
+      toast.success(i18n.t('已开始下载更新'));
+      setOpen(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : i18n.t('更新下载失败'));
     } finally {

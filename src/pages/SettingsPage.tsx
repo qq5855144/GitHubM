@@ -809,7 +809,7 @@ export default function SettingsPage() {
           <div className="min-w-0">
             <p className="text-sm font-medium text-foreground">全局下载代理</p>
             <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-              对所有通过应用发起的 GitHub 文件下载生效。目录打包和 Actions Artifacts 仍走 Token 直连。
+              用于公开仓库的文件和 Release 附件。私有资源、目录打包和 Actions 产物使用 GitHub 直连。
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -836,7 +836,7 @@ export default function SettingsPage() {
           <div className="min-w-0">
             <p className="text-sm font-medium text-foreground">自动选择最快代理</p>
             <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
-              下载前自动测试候选代理并选择延迟最低的一个，结果缓存 10 分钟。
+              分别测试 Release 附件和仓库文件。代理下载失败时自动直连，测速结果缓存 10 分钟。
             </p>
           </div>
           <Switch
@@ -1434,26 +1434,11 @@ export default function SettingsPage() {
                       e.preventDefault();
                       const filename = updateInfo.downloadUrl.split('/').pop() || 'update.apk';
                       const token = getSecureItem('github_manager_token') || '';
-                      const bridge = (window as unknown as { AndroidBridge?: { downloadFile?: (u: string, f: string, t: string) => void } }).AndroidBridge;
-
-                      // 开启全局代理时，应用更新也复用自动测速/最快代理
-                      if (isDownloadProxyEnabled()) {
-                        try {
-                          await downloadGithubFile(updateInfo.downloadUrl, filename, token);
-                          toast.success('开始下载更新');
-                        } catch (err) {
-                          toast.error(err instanceof Error ? `更新下载失败：${err.message}` : '更新下载失败');
-                          if (!bridge?.downloadFile) {
-                            window.open(updateInfo.downloadUrl, '_blank', 'noopener,noreferrer');
-                          }
-                        }
-                        return;
-                      }
-
-                      if (bridge?.downloadFile) {
-                        bridge.downloadFile(updateInfo.downloadUrl, filename, token);
-                      } else {
-                        window.open(updateInfo.downloadUrl, '_blank', 'noopener,noreferrer');
+                      try {
+                        await downloadGithubFile(updateInfo.downloadUrl, filename, token, { browserUrl: updateInfo.downloadUrl });
+                        toast.success('开始下载更新');
+                      } catch (err) {
+                        toast.error(err instanceof Error ? `更新下载失败：${err.message}` : '更新下载失败');
                       }
                     }}
                   >

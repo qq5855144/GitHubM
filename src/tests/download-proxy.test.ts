@@ -3,6 +3,7 @@ import {
   DEFAULT_DOWNLOAD_PROXY_URL,
   DOWNLOAD_PROXY_PRESETS,
   downloadGithubFile,
+  downloadReleaseAsset,
   isAutoDownloadProxyEnabled,
   resolveDownloadProxyUrl,
   setAutoDownloadProxyEnabled,
@@ -58,11 +59,9 @@ describe('global download proxy', () => {
       const url = String(input);
       const delay = url.includes('gh-proxy.com') ? 5 : url.includes('ghproxy.net') ? 20 : 40;
       await new Promise((resolve) => setTimeout(resolve, delay));
-      return {
-        ok: true,
-        status: 200,
-        text: async () => 'Hello World',
-      } as Response;
+      return new Response(Uint8Array.of(0x50, 0x4b, 3, 4), {
+        status: 206, headers: { 'Content-Type': 'application/vnd.android.package-archive' },
+      });
     }));
 
     const { selected, results } = await testFastestDownloadProxy({ timeoutMs: 1000 });
@@ -87,15 +86,16 @@ describe('global download proxy', () => {
   });
 
   it('uses the global proxy for GitHub downloads without leaking token', async () => {
-    const downloadFile = vi.fn();
-    (window as unknown as { AndroidBridge?: { downloadFile: typeof downloadFile } }).AndroidBridge = { downloadFile };
+    const downloadFileWithFallback = vi.fn();
+    (window as Window & { AndroidBridge?: unknown }).AndroidBridge = { downloadFileWithFallback };
     setDownloadProxyEnabled(true);
     setAutoDownloadProxyEnabled(false);
 
     await downloadGithubFile('https://github.com/a/b/releases/download/v1/app.apk', 'app.apk', 'secret-token');
 
-    expect(downloadFile).toHaveBeenCalledWith(
+    expect(downloadFileWithFallback).toHaveBeenCalledWith(
       'https://wget.la/https://github.com/a/b/releases/download/v1/app.apk',
+      'https://github.com/a/b/releases/download/v1/app.apk',
       'app.apk',
       ''
     );
@@ -107,12 +107,45 @@ describe('global download proxy', () => {
     setDownloadProxyEnabled(false);
     setAutoDownloadProxyEnabled(false);
 
-    await downloadGithubFile('https://github.com/a/b/releases/download/v1/app.apk', 'app.apk', 'secret-token');
+    await downloadGithubFile('https://raw.githubusercontent.com/a/b/main/app.apk', 'app.apk', 'secret-token');
 
     expect(downloadFile).toHaveBeenCalledWith(
-      'https://github.com/a/b/releases/download/v1/app.apk',
+      'https://raw.githubusercontent.com/a/b/main/app.apk',
       'app.apk',
       'secret-token'
     );
+  });
+
+  it('rejects HTML masquerading as a successful Release download and falls back to browser navigation', async () => {
+    setDownloadProxyEnabled(true);
+    setAutoDownloadProxyEnabled(false);
+    const fetchMock = vi.fn().mockResolvedValue(new Response('<html>Proxy error</html>', {
+      headers: { 'Content-Type': 'text/html' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const url = 'https://github.com/a/b/releases/download/v1/app.apk';
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.href).toBe(url);
+      expect(this.download).toBe('app.apk');
+    });
+    await downloadGithubFile(url, 'app.apk', 'private-token', { browserUrl: url });
+    expect(fetchMock).toHaveBeenCalledWith('https://wget.la/' + url, expect.objectContaining({ credentials: 'omit' }));
+    expect(click).toHaveBeenCalledOnce();
+  });
+
+  it('never proxies signed repository links or private release assets', async () => {
+    const downloadFile = vi.fn();
+    const downloadFileWithFallback = vi.fn();
+    (window as Window & { AndroidBridge?: unknown }).AndroidBridge = { downloadFile, downloadFileWithFallback };
+    setDownloadProxyEnabled(true);
+    setAutoDownloadProxyEnabled(false);
+    const signedUrl = 'https://raw.githubusercontent.com/a/b/main/file?token=temporary';
+    await downloadGithubFile(signedUrl, 'file', 'secret');
+    const privateUrl = 'https://api.github.com/repos/a/b/releases/assets/123';
+    await downloadReleaseAsset({
+      url: privateUrl, browser_download_url: 'https://github.com/a/b/releases/download/v1/app.apk', name: 'app.apk',
+    }, 'secret', false);
+    expect(downloadFileWithFallback).not.toHaveBeenCalled();
+    expect(downloadFile.mock.calls).toEqual([[signedUrl, 'file', 'secret'], [privateUrl, 'app.apk', 'secret']]);
   });
 });

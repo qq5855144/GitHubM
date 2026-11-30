@@ -58,6 +58,7 @@ import {
 } from '@/components/ui/select';
 import {
   getReleases,
+  getRepo,
   getRepoArtifacts,
   createRelease,
   deleteArtifact,
@@ -70,7 +71,7 @@ import {
   type GitHubReleaseAsset,
 } from '@/services/github';
 import { toast } from 'sonner';
-import { downloadGithubFile, isDownloadProxyEnabled } from '@/lib/githubDownload';
+import { downloadGithubFile, downloadReleaseAsset } from '@/lib/githubDownload';
 import { copyToClipboard } from '@/lib/utils';
 import i18n from "@/i18n";
 import { useAuth } from "@/contexts/AuthContext";
@@ -93,66 +94,32 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
-/**
- * 下载 GitHub 文件。
- *
- * Android WebView：
- *   通过 AndroidBridge.downloadFile 交给原生 DownloadManager，携带 Token 认证，
- *   支持私有仓库，同时绕过 blob URL 限制。
- *
- * 浏览器环境：
- *   直接用 window.open(browser_download_url) 进行浏览器原生导航下载。
- *   ──────────────────────────────────────────────────────────────────
- *   ❌ 为什么不用 fetch + Authorization？
- *      api.github.com 的 Asset 下载接口会 302 重定向到 objects.githubusercontent.com。
- *      CORS 规范规定：若请求携带凭证头（Authorization），而重定向目标以通配符
- *      Access-Control-Allow-Origin: * 响应，浏览器会直接拦截 → "Failed to fetch"。
- *      无论使用 browser_download_url 还是 api.github.com 接口 URL，均受此限制。
- *   ✅ window.open 是浏览器原生导航，不走 CORS 检查，由浏览器自身处理跳转与下载。
- *      公开仓库无需登录即可下载；私有仓库需在浏览器中登录 GitHub.com。
- */
-async function downloadWithAuth(asset: { url: string; browser_download_url: string; name: string }): Promise<void> {
+async function downloadWithAuth(asset: { url: string; browser_download_url: string; name: string }, publicRelease = false): Promise<void> {
   const token = getToken();
   if (!token) {
     toast.error(i18n.t('请先登录后再下载'));
     return;
   }
-
-  // 全局下载代理：仅对 github.com 上的 Release 附件生效。
-  // Source code zipball/tarball 是 api.github.com 接口，必须继续走 Token 直连。
-  if (isDownloadProxyEnabled() && asset.browser_download_url.startsWith('https://github.com/')) {
-    try {
-      await downloadGithubFile(asset.browser_download_url, asset.name, token);
-      toast.success(`开始下载 ${asset.name}`);
-      return;
-    } catch (err) {
-      toast.error(err instanceof Error ? `代理下载失败，已切换直连：${err.message}` : '代理下载失败，已切换直连');
+  try {
+    if (asset.url === asset.browser_download_url) {
+      await downloadGithubFile(asset.url, asset.name, token, { allowProxy: false });
+    } else {
+      await downloadReleaseAsset(asset, token, publicRelease);
     }
-  }
-
-  // Android WebView 原生下载（携带 Token，支持私有仓库）
-  const bridge = (window as unknown as { AndroidBridge?: { downloadFile?: (u: string, f: string, t: string) => void } }).AndroidBridge;
-  if (bridge?.downloadFile) {
-    // 对于原生端，使用 asset.url (api.github.com) 而非 browser_download_url，
-    // 这样能够支持传入 token 鉴权，实现私有仓库产物下载。
-    bridge.downloadFile(asset.url, asset.name, token);
     toast.success(`开始下载 ${asset.name}`);
-    return;
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : i18n.t('下载失败'));
   }
-
-  // 浏览器：原生导航下载，绕过 CORS 重定向限制
-  window.open(asset.browser_download_url, '_blank', 'noopener,noreferrer');
-  toast.success(`已在新标签页中打开 ${asset.name} 的下载链接`);
 }
 
-function AssetItem({ asset }: { asset: GitHubReleaseAsset }) {
+function AssetItem({ asset, publicRelease }: { asset: GitHubReleaseAsset; publicRelease: boolean }) {
   const [downloading, setDownloading] = useState(false);
   const { Icon: AssetIcon, color: assetIconColor, label: assetIconLabel } = getAssetIcon(asset.name);
 
   const handleDownload = async () => {
     setDownloading(true);
     try {
-      await downloadWithAuth(asset);
+      await downloadWithAuth(asset, publicRelease);
     } finally {
       setDownloading(false);
     }
@@ -196,10 +163,12 @@ function ReleaseItem({
   release,
   onDelete,
   canManage,
+  publicRepo,
 }: {
   release: GitHubRelease;
   onDelete: (id: number) => void;
   canManage: boolean;
+  publicRepo: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
@@ -332,7 +301,7 @@ function ReleaseItem({
             <div className="py-6 text-center text-sm text-muted-foreground">{i18n.t('此版本没有产物文件')}</div>
           ) : (
             <div className="divide-y divide-border/50">
-              {release.assets.map((asset) => <AssetItem key={asset.id} asset={asset} />)}
+              {release.assets.map((asset) => <AssetItem key={asset.id} asset={asset} publicRelease={publicRepo && !release.draft} />)}
             </div>
           )}
         </div>
@@ -350,7 +319,7 @@ function ReleaseItem({
  * 浏览器：fetch 携带 token 跟随 302 到预签名 URL，读取 blob 后触发下载
  *         （已脱离 Supabase Edge Function get-artifact-url）。
  */
-function ArtifactDownloadButton({ art, owner, repo }: { art: GitHubArtifact; owner: string; repo: string }) {
+function ArtifactDownloadButton({ art }: { art: GitHubArtifact }) {
   const [downloading, setDownloading] = useState(false);
 
   const handleDownload = async () => {
@@ -362,41 +331,7 @@ function ArtifactDownloadButton({ art, owner, repo }: { art: GitHubArtifact; own
 
     setDownloading(true);
     try {
-      // Android WebView：原生层直接携带 token 下载
-      const bridge = (window as unknown as {
-        AndroidBridge?: { downloadFile?: (u: string, f: string, t: string) => void }
-      }).AndroidBridge;
-      if (bridge?.downloadFile) {
-        bridge.downloadFile(art.archive_download_url, `${art.name}.zip`, token);
-        toast.success(`开始下载 ${art.name}.zip`);
-        return;
-      }
-
-      // 浏览器：前端直连 GitHub API（携带 token 跟随 302 到预签名 URL）
-      const res = await fetch(art.archive_download_url, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/vnd.github+json',
-        },
-      });
-
-      if (!res.ok) {
-        let msg = '';
-        try { msg = (await res.text()).slice(0, 200); } catch { /* ignore */ }
-        toast.error(`下载失败：HTTP ${res.status}${msg ? ` ${msg}` : ''}`);
-        return;
-      }
-
-      // 读取 blob 并触发浏览器下载
-      const blob = await res.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = objUrl;
-      a.download = `${art.name}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(objUrl), 10_000);
+      await downloadGithubFile(art.archive_download_url, `${art.name}.zip`, token, { allowProxy: false });
       toast.success(`开始下载 ${art.name}.zip`);
     } catch (err) {
       const msg = err instanceof Error && err.message.includes('CORS')
@@ -429,6 +364,7 @@ export default function ArtifactsPage() {
   const { user } = useAuth();
   const canManage = isRepoOwner(owner, user?.login);
   const navigate = useNavigate();
+  const [publicRepoKey, setPublicRepoKey] = useState<string | null>(null);
   const [releases, setReleases] = useState<GitHubRelease[]>([]);
   const [artifacts, setArtifacts] = useState<GitHubArtifact[]>([]);
   const [loadingReleases, setLoadingReleases] = useState(true);
@@ -573,6 +509,14 @@ export default function ArtifactsPage() {
   }, [loadReleases, owner, repo]);
 
   useEffect(() => { loadReleases(1); }, [loadReleases]);
+  useEffect(() => {
+    if (!owner || !repo) return;
+    let active = true;
+    void getRepo(owner, repo).then(data => {
+      if (active) setPublicRepoKey(data.visibility === 'public' && !data.private ? `${owner}/${repo}` : null);
+    }).catch(() => { if (active) setPublicRepoKey(null); });
+    return () => { active = false; };
+  }, [owner, repo]);
 
   const handleDeleteRelease = async () => {
     if (!deleteRelTarget || !owner || !repo) return;
@@ -681,7 +625,7 @@ export default function ArtifactsPage() {
             <div className="space-y-2">
               {releases.map((rel) => (
                 <div key={rel.id} className="bg-card border border-border rounded-xl overflow-hidden">
-                  <ReleaseItem release={rel} onDelete={setDeleteRelTarget} canManage={canManage} />
+                  <ReleaseItem release={rel} onDelete={setDeleteRelTarget} canManage={canManage} publicRepo={publicRepoKey === `${owner}/${repo}`} />
                 </div>
               ))}
             </div>
@@ -739,7 +683,7 @@ export default function ArtifactsPage() {
                     </div>
                     <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-border bg-secondary/20">
                       {!art.expired && (
-                        <ArtifactDownloadButton art={art} owner={owner ?? ''} repo={repo ?? ''} />
+                        <ArtifactDownloadButton art={art} />
                       )}
                       {canManage && !art.expired && (
                         <Button

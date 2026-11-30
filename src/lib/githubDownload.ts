@@ -6,8 +6,12 @@ import { getBranch, getGitBlobRaw, getGitTree, getToken, type GitTreeItem } from
 const DOWNLOAD_PROXY_ENABLED_KEY = 'github_download_wget_la';
 const DOWNLOAD_PROXY_URL_KEY = 'github_download_accel_url';
 const DOWNLOAD_PROXY_AUTO_KEY = 'github_download_proxy_auto';
-const DOWNLOAD_PROXY_CACHE_KEY = 'github_download_proxy_fastest_v1';
-const DOWNLOAD_PROXY_TEST_URL = 'https://raw.githubusercontent.com/octocat/Hello-World/master/README';
+const DOWNLOAD_PROXY_CACHE_KEY = 'github_download_proxy_fastest_v2';
+const PROXY_SAMPLES = {
+  raw: 'https://raw.githubusercontent.com/octocat/Hello-World/master/README',
+  release: 'https://github.com/qq5855144/GitHubM/releases/download/v1.0.702/github-manager-v1.0.702.apk',
+};
+type ProxyKind = keyof typeof PROXY_SAMPLES;
 const DOWNLOAD_PROXY_CACHE_TTL = 10 * 60 * 1000;
 const DEFAULT_PROXY_TEST_TIMEOUT = 6000;
 
@@ -136,19 +140,47 @@ function nowMs(): number {
     : Date.now();
 }
 
-async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { signal: controller.signal, cache: 'no-store' });
-  } finally {
-    clearTimeout(timer);
+function rejectProxyResponse(response: Response, kind: ProxyKind, filename = ''): void {
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const type = response.headers.get('Content-Type') ?? '';
+  const archive = /\.(?:apk|aab|zip|gz|7z|rar|jar|ipa)$/i.test(filename);
+  if ((kind === 'release' && !filename && /(?:html|json)/i.test(type)) ||
+      (/html/i.test(type) && !/\.x?html?$/i.test(filename)) ||
+      (archive && /^(?:text\/|application\/(?:[\w.+-]+\+)?json)/i.test(type))) {
+    throw new Error('代理未返回下载文件');
   }
 }
 
-export function getCachedFastestDownloadProxy(): FastestDownloadProxy | null {
+async function testProxy(url: string, kind: ProxyKind, timeoutMs: number): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    const raw = localStorage.getItem(DOWNLOAD_PROXY_CACHE_KEY);
+    const response = await fetch(url, {
+      signal: controller.signal, cache: 'no-store', credentials: 'omit', headers: { Range: 'bytes=0-63' },
+    });
+    reader = response.body?.getReader();
+    rejectProxyResponse(response, kind);
+    const expected = new TextEncoder().encode(kind === 'raw' ? 'Hello World' : 'PK\x03\x04');
+    let offset = 0;
+    while (reader && offset < expected.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      for (const byte of value) {
+        if (byte !== expected[offset++]) throw new Error('代理返回内容异常');
+        if (offset === expected.length) return;
+      }
+    }
+    throw new Error('空响应或文件不完整');
+  } finally {
+    clearTimeout(timer);
+    void reader?.cancel().catch(() => {});
+  }
+}
+
+export function getCachedFastestDownloadProxy(kind: ProxyKind = 'release'): FastestDownloadProxy | null {
+  try {
+    const raw = localStorage.getItem(`${DOWNLOAD_PROXY_CACHE_KEY}_${kind}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as FastestDownloadProxy;
     if (!parsed?.baseUrl || !parsed?.testedAt || !parsed?.candidatesKey) return null;
@@ -158,26 +190,21 @@ export function getCachedFastestDownloadProxy(): FastestDownloadProxy | null {
   }
 }
 
-let proxyTestInFlight: Promise<{ results: DownloadProxyTestResult[]; selected: FastestDownloadProxy }> | null = null;
+type ProxyTest = { results: DownloadProxyTestResult[]; selected: FastestDownloadProxy };
+const proxyTestsInFlight: Partial<Record<ProxyKind, Promise<ProxyTest>>> = {};
 
 /** 并发测试全部候选，延迟最低且响应有效的代理胜出。 */
-export function testFastestDownloadProxy(options: { timeoutMs?: number } = {}): Promise<{
-  results: DownloadProxyTestResult[];
-  selected: FastestDownloadProxy;
-}> {
-  if (proxyTestInFlight) return proxyTestInFlight;
+export function testFastestDownloadProxy(options: { kind?: ProxyKind; timeoutMs?: number } = {}): Promise<ProxyTest> {
+  const { kind = 'release', timeoutMs = DEFAULT_PROXY_TEST_TIMEOUT } = options;
+  const inFlight = proxyTestsInFlight[kind];
+  if (inFlight) return inFlight;
 
-  const timeoutMs = options.timeoutMs ?? DEFAULT_PROXY_TEST_TIMEOUT;
   const candidates = getDownloadProxyCandidates();
-  proxyTestInFlight = (async () => {
+  const test = (async () => {
     const results = await Promise.all(candidates.map(async (candidate): Promise<DownloadProxyTestResult> => {
       const started = nowMs();
       try {
-        const res = await fetchWithTimeout(toProxyUrl(candidate.baseUrl, DOWNLOAD_PROXY_TEST_URL), timeoutMs);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        if (!text.trim()) throw new Error('空响应');
-        if (!text.includes('Hello World')) throw new Error('代理返回内容异常');
+        await testProxy(toProxyUrl(candidate.baseUrl, PROXY_SAMPLES[kind]), kind, timeoutMs);
         return {
           ...candidate,
           ok: true,
@@ -215,15 +242,16 @@ export function testFastestDownloadProxy(options: { timeoutMs?: number } = {}): 
         };
 
     try {
-      localStorage.setItem(DOWNLOAD_PROXY_CACHE_KEY, JSON.stringify(selected));
+      localStorage.setItem(`${DOWNLOAD_PROXY_CACHE_KEY}_${kind}`, JSON.stringify(selected));
     } catch { /* ignore */ }
 
     return { results, selected };
   })().finally(() => {
-    proxyTestInFlight = null;
+    delete proxyTestsInFlight[kind];
   });
 
-  return proxyTestInFlight;
+  proxyTestsInFlight[kind] = test;
+  return test;
 }
 
 /** 自动模式：优先使用10分钟内的测速缓存，到期后重新测速。 */
@@ -231,53 +259,145 @@ export async function resolveDownloadProxyUrl(
   sourceUrl: string,
   options: { force?: boolean; timeoutMs?: number } = {}
 ): Promise<string> {
-  if (!isDownloadProxyEnabled() || !isGitHubDownloadUrl(sourceUrl)) return sourceUrl;
+  const kind = getProxyKind(sourceUrl);
+  if (!isDownloadProxyEnabled() || !kind) return sourceUrl;
   if (!isAutoDownloadProxyEnabled()) return toDownloadProxyUrl(sourceUrl);
 
-  const candidates = getDownloadProxyCandidates();
-  const key = candidatesKey(candidates);
+  const key = candidatesKey(getDownloadProxyCandidates());
   if (!options.force) {
-    const cached = getCachedFastestDownloadProxy();
+    const cached = getCachedFastestDownloadProxy(kind);
     if (cached && cached.candidatesKey === key && Date.now() - cached.testedAt < DOWNLOAD_PROXY_CACHE_TTL) {
       return cached.latencyMs < 0 ? sourceUrl : toProxyUrl(cached.baseUrl, sourceUrl);
     }
   }
 
-  const { selected } = await testFastestDownloadProxy({ timeoutMs: options.timeoutMs });
+  const { selected } = await testFastestDownloadProxy({ kind, timeoutMs: options.timeoutMs });
   return selected.latencyMs < 0 ? sourceUrl : toProxyUrl(selected.baseUrl, sourceUrl);
 }
 
-function isGitHubDownloadUrl(url: string): boolean {
-  return /^https:\/\/(github\.com|raw\.githubusercontent\.com|objects\.githubusercontent\.com)\//i.test(url);
+function getProxyKind(url: string): ProxyKind | undefined {
+  // A query string can contain temporary credentials for a private repository.
+  if (/[?#]/.test(url)) return undefined;
+  if (/^https:\/\/raw\.githubusercontent\.com\//i.test(url)) return 'raw';
+  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/(?:latest\/)?download\//i.test(url)) return 'release';
 }
 
-/**
- * 带认证下载文件。
- * - AndroidBridge：交给原生 DownloadManager
- * - 浏览器：fetch + Bearer token → Blob → a[download]
- * - 全局下载代理：自动模式会先测速，且不向代理发送 token
- */
+type DownloadBridge = {
+  downloadFile?: (url: string, filename: string, token: string) => void;
+  downloadFileWithFallback?: (proxyUrl: string, directUrl: string, filename: string, token: string) => void;
+};
+
+function navigateDownload(url: string, filename: string) {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+async function readProxyFile(response: Response, controller: AbortController): Promise<Blob> {
+  const reader = response.body?.getReader();
+  if (!reader) return response.blob();
+  const chunks: BlobPart[] = [];
+  try {
+    while (true) {
+      const idleTimeout = setTimeout(() => controller.abort(), 15000);
+      try {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+      } finally {
+        clearTimeout(idleTimeout);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new Blob(chunks, { type: response.headers.get('Content-Type') ?? '' });
+}
+
 export async function downloadGithubFile(
   url: string,
   filename: string,
   token: string,
+  options: { allowProxy?: boolean; directUrl?: string; browserUrl?: string } = {},
 ): Promise<void> {
-  const finalUrl = isDownloadProxyEnabled() && isGitHubDownloadUrl(url)
-    ? await resolveDownloadProxyUrl(url)
-    : url;
-  const accelerate = finalUrl !== url;
-  const bridge = (window as unknown as {
-    AndroidBridge?: { downloadFile?: (u: string, f: string, t: string) => void }
-  }).AndroidBridge;
-  if (bridge?.downloadFile) {
-    bridge.downloadFile(finalUrl, filename, accelerate ? '' : token);
+  const directUrl = options.directUrl ?? url;
+  const kind = getProxyKind(url);
+  const bridge = (window as Window & { AndroidBridge?: DownloadBridge }).AndroidBridge;
+  // Older APKs cannot report proxy failures back to the page.
+  const canUseProxy = options.allowProxy !== false && (!bridge?.downloadFile || Boolean(bridge.downloadFileWithFallback));
+  const proxyUrl = canUseProxy ? await resolveDownloadProxyUrl(url) : url;
+  const usingProxy = proxyUrl !== url && kind !== undefined;
+  const directToken = /^https:\/\/(?:api\.github\.com|raw\.githubusercontent\.com|codeload\.github\.com)\//i.test(directUrl) ? token : '';
+
+  if (usingProxy && bridge?.downloadFileWithFallback) {
+    bridge.downloadFileWithFallback(proxyUrl, directUrl, filename, directToken);
     return;
   }
+
+  if (usingProxy) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(proxyUrl, { credentials: 'omit', signal: controller.signal });
+      clearTimeout(timer);
+      try {
+        rejectProxyResponse(response, kind, filename);
+        if (response.status === 206) throw new Error('代理只返回了部分文件');
+      } catch (error) {
+        void response.body?.cancel().catch(() => {});
+        throw error;
+      }
+      const blob = await readProxyFile(response, controller);
+      if (!blob.size && kind === 'release') throw new Error('空响应');
+      if (/\.(?:apk|aab|zip|jar|ipa)$/i.test(filename)) {
+        const prefix = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+        const zipHeader = prefix[0] === 0x50 && prefix[1] === 0x4b
+          && ((prefix[2] === 3 && prefix[3] === 4) || (prefix[2] === 5 && prefix[3] === 6));
+        if (!zipHeader) throw new Error('代理返回的文件格式不正确');
+      }
+      await triggerBlobDownload(blob, filename);
+      return;
+    } catch {
+      // The same download request can still use the official GitHub URL.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (bridge?.downloadFile) {
+    bridge.downloadFile(directUrl, filename, directToken);
+    return;
+  }
+  if (options.browserUrl) {
+    navigateDownload(options.browserUrl, filename);
+    return;
+  }
+
   const headers: Record<string, string> = {};
-  if (token && !accelerate) headers['Authorization'] = `Bearer ${token}`;
-  const res = await fetch(finalUrl, { headers });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  await triggerBlobDownload(await res.blob(), filename);
+  if (directToken) headers.Authorization = `Bearer ${directToken}`;
+  if (/^https:\/\/api\.github\.com\/.+\/releases\/assets\//.test(directUrl)) headers.Accept = 'application/octet-stream';
+  const response = await fetch(directUrl, { headers, credentials: 'omit' });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (headers.Accept && /json/i.test(response.headers.get('Content-Type') ?? '')) {
+    throw new Error('GitHub 返回了附件信息，当前令牌无法下载附件文件');
+  }
+  await triggerBlobDownload(await response.blob(), filename);
+}
+
+export function downloadReleaseAsset(
+  asset: { url: string; browser_download_url: string; name: string },
+  token: string,
+  publicRelease: boolean,
+): Promise<void> {
+  const { url, browser_download_url: browserUrl, name } = asset;
+  return downloadGithubFile(browserUrl, name, token, {
+    allowProxy: publicRelease,
+    directUrl: token && !publicRelease ? url : browserUrl,
+    browserUrl: publicRelease || !token ? browserUrl : undefined,
+  });
 }
 
 const ZIP_MAX_BYTES = 0xffffffff;

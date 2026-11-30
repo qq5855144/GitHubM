@@ -116,18 +116,6 @@ import { downloadGithubFile, downloadRepoDirectoryZip } from '@/lib/githubDownlo
 import { clearEditorDraft, readEditorDraft, saveEditorDraft, type EditorDraft } from '@/lib/editorDraft';
 import i18n from "@/i18n";
 
-/**
- * 带认证下载文件（raw.githubusercontent.com 私有仓库需 Bearer token）。
- *
- * Android：检测到 AndroidBridge 时直接将 URL + token 交给原生 DownloadManager，
- *   避免 WebView 将 raw URL 拦截为"在线查看"而非下载。
- * 浏览器：fetch + Authorization header → Blob → <a download>，
- *   确保私有仓库文件正常下载且文件名正确。
- */
-async function downloadCodeFile(url: string, filename: string, token: string): Promise<void> {
-  await downloadGithubFile(url, filename, token);
-}
-
 type ActionMode =
   | 'edit'
   | 'new-file'
@@ -163,6 +151,9 @@ export default function CodeBrowserPage() {
   const draftBranch = searchParams.get('draft') === '1' ? branchParam : '';
   const { token, user } = useAuth();
   const canManage = isRepoOwner(owner, user?.login);
+  const [publicRepoKey, setPublicRepoKey] = useState<string | null>(null);
+  const downloadCodeFile = (url: string, filename: string, authToken: string) =>
+    downloadGithubFile(url, filename, authToken, { allowProxy: publicRepoKey === `${owner}/${repo}` });
   const [contents, setContents] = useState<GitHubContent[]>([]);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [previewMessage, setPreviewMessage] = useState<string>();
@@ -403,7 +394,7 @@ export default function CodeBrowserPage() {
     try {
       if (!targetDir) {
         const url = `https://codeload.github.com/${owner}/${repo}/zip/refs/heads/${encodeURIComponent(currentBranch)}`;
-        await downloadCodeFile(url, `${repo}-${currentBranch}.zip`, token ?? '');
+        await downloadGithubFile(url, `${repo}-${currentBranch}.zip`, token ?? '', { allowProxy: false });
       } else {
         await downloadRepoDirectoryZip({
           owner,
@@ -501,6 +492,7 @@ export default function CodeBrowserPage() {
     ])
       .then(([branchList, repoInfo]) => {
         if (cancelled) return;
+        setPublicRepoKey(repoInfo?.visibility === 'public' && !repoInfo.private ? `${owner}/${repo}` : null);
         const defaultBranch = repoInfo?.default_branch ?? '';
         // 默认分支放到首位，避免 main 被大量 feature 分支淹没。
         const sorted = [...branchList].sort((a, b) => {

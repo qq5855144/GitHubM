@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_FILE_SIZE, formatFileSize, isImageAttachment, uploadIssueAttachment, validateAttachment } from '@/lib/issueAttachments';
+import { getGitHubAttachmentUrl, getIssueAttachmentTarget, uploadIssueAttachment, validateAttachment } from '@/lib/issueAttachments';
 import { getAssetIcon } from '@/lib/assetIcon';
-import { createFileContent } from '@/services/github';
+import { getRepo } from '@/services/github';
 
-vi.mock('@/services/github', () => ({ createFileContent: vi.fn(), getToken: () => 'test-token', getRepo: vi.fn() }));
+vi.mock('@/services/github', () => ({ getToken: () => 'test-token', getRepo: vi.fn() }));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -23,66 +23,84 @@ describe('issue attachment validation', () => {
     expect(validateAttachment(fakeFile('empty.txt', 0, 'text/plain'))).toContain('为空');
   });
 
-  it('rejects file larger than limit and mentions the limit', () => {
-    const message = validateAttachment(fakeFile('big.zip', MAX_FILE_SIZE + 1));
-    expect(message).toBeTruthy();
-    expect(message).toContain(formatFileSize(MAX_FILE_SIZE));
-  });
-
-  it('keeps the 8MB allowance (GitHub verified threshold)', () => {
-    expect(MAX_FILE_SIZE).toBe(8 * 1024 * 1024);
+  it('uses GitHub limits and recognizes media by filename', () => {
+    const mib = 1024 * 1024;
+    expect(validateAttachment(fakeFile('big.png', 10 * mib + 1, 'application/octet-stream'))).toContain('10 MB');
+    expect(validateAttachment(fakeFile('big.zip', 25 * mib + 1))).toContain('25 MB');
+    expect(validateAttachment(fakeFile('clip.MP4', 12 * mib))).toBeNull();
   });
 });
 
-describe('image detection fallback', () => {
-  it('trusts mime type', () => {
-    expect(isImageAttachment(fakeFile('noext', 10, 'image/png'))).toBe(true);
-  });
-
-  it('falls back to extension when mime is missing', () => {
-    expect(isImageAttachment(fakeFile('shot.PNG', 10))).toBe(true);
-    expect(isImageAttachment(fakeFile('report.pdf', 10))).toBe(false);
-  });
-});
-
-describe('Issue comment attachment storage', () => {
-  const file = fakeFile('图[片].png', 10);
+describe('GitHub attachment upload', () => {
+  const url = 'https://github.com/user-attachments/assets/c444d649-184b-46af-ad54-cbcff66e68a4';
+  const storage = 'https://github-uploads.s3.amazonaws.com/';
+  const confirm = '/mobile/upload/assets/7';
   const upload = {
-    owner: 'octocat', repo: 'hello-world', issueNumber: 42, file,
-    target: { hosted: true, canWrite: false, branch: 'main' },
+    file: fakeFile('图[片].png', 10),
+    target: { subject_id: 'I_example' },
     token: 'test-token', signal: new AbortController().signal,
   };
-  const path = '/v1/issue-attachments/c444d649-184b-46af-ad54-cbcff66e68a4/file.png';
+  const policy = { upload_url: storage, form: { key: 'test', policy: 'signed', file: 'ignored' },
+    header: { Authorization: 'must not leak', 'x-amz-test': 'value' },
+    asset: { name: 'photo.png', href: url }, asset_upload_url: confirm };
 
-  it('uploads an image for a contributor without repository write permission', async () => {
-    const send = vi.fn(async () => Response.json({ path }, { status: 201 }));
-    vi.stubGlobal('fetch', send);
-    await expect(uploadIssueAttachment(upload)).resolves.toBe(
-      '![图\\[片\\].png](https://githubm-stats-pages.pages.dev' + path + ')',
-    );
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({
-      pathname: '/v1/issue-attachments',
-      searchParams: expect.any(URLSearchParams),
-    }), expect.objectContaining({ method: 'POST', body: file, credentials: 'omit' }));
-    expect(createFileContent).not.toHaveBeenCalled();
+  it('uses the issue node ID, or the numeric repository ID for a new issue', async () => {
+    vi.mocked(getRepo).mockResolvedValueOnce({ id: 42 } as Awaited<ReturnType<typeof getRepo>>);
+    await expect(getIssueAttachmentTarget('octocat', 'demo', 'I_example')).resolves.toEqual({ subject_id: 'I_example' });
+    expect(getRepo).not.toHaveBeenCalled();
+    await expect(getIssueAttachmentTarget('octocat', 'demo')).resolves.toEqual({ repository_id: 42 });
   });
 
-  it('keeps private contributor files out of public storage', async () => {
-    const send = vi.fn();
+  it('uploads to signed storage and keeps the user token on api.github.com', async () => {
+    const send = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(policy))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({ href: url }));
     vi.stubGlobal('fetch', send);
-    await expect(uploadIssueAttachment({
-      ...upload, target: { ...upload.target, hosted: false },
-    })).rejects.toThrow('上传私有仓库附件需要仓库写入权限');
-    expect(send).not.toHaveBeenCalled();
-    expect(createFileContent).not.toHaveBeenCalled();
+    await expect(uploadIssueAttachment(upload)).resolves.toBe('![图\\[片\\].png](' + url + ')');
+    const [policyCall, storageCall, confirmCall] = send.mock.calls;
+    expect(policyCall[0]).toBe('https://api.github.com/mobile/upload/policy');
+    expect(JSON.parse(String(policyCall[1]?.body))).toEqual({
+      subject_id: 'I_example', name: '图[片].png', size: 10, content_type: 'image/png',
+    });
+    expect(String(storageCall[0])).toBe(storage);
+    const form = storageCall[1]?.body as FormData;
+    expect(form.getAll('file')).toHaveLength(1);
+    expect((form.get('file') as File).type).toBe('image/png');
+    expect(new Headers(storageCall[1]?.headers).has('Authorization')).toBe(false);
+    expect(new Headers(storageCall[1]?.headers).get('x-amz-test')).toBe('value');
+    expect(String(confirmCall[0])).toBe('https://api.github.com' + confirm);
+    expect(new Headers(confirmCall[1]?.headers).get('Authorization')).toBe('Bearer test-token');
   });
 
-  it('leaves existing repository uploads available when the Worker is not deployed', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'not_found' }, { status: 404 })));
-    await expect(uploadIssueAttachment({
-      ...upload, target: { ...upload.target, canWrite: true },
-    })).resolves.toContain('https://raw.githubusercontent.com/octocat/hello-world/main/githubm-assets/issues/');
-    expect(createFileContent).toHaveBeenCalledOnce();
+  it('inserts a bare URL for video already confirmed by the upload response', async () => {
+    const send = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(policy))
+      .mockResolvedValueOnce(Response.json({ href: url }));
+    vi.stubGlobal('fetch', send);
+    await expect(uploadIssueAttachment({ ...upload, file: fakeFile('clip.webm', 10) })).resolves.toBe(url);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a different confirmation host before sending the file', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      ...policy, asset_upload_url: 'https://api.github.com.example.org/confirm',
+    }));
+    vi.stubGlobal('fetch', send);
+    await expect(uploadIssueAttachment(upload)).rejects.toThrow('无效的附件上传地址');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an actionable fallback when GitHub rejects the authorization', async () => {
+    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 403 }));
+    vi.stubGlobal('fetch', send);
+    await expect(uploadIssueAttachment(upload)).rejects.toThrow('请使用 GitHub 网页上传');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('recognizes native links without trusting arbitrary hosts', () => {
+    expect(getGitHubAttachmentUrl(url)).toBe(url);
+    expect(getGitHubAttachmentUrl('https://github.com.evil.example' + new URL(url).pathname)).toBeNull();
   });
 });
 

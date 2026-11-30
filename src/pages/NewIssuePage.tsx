@@ -125,6 +125,7 @@ export default function NewIssuePage() {
             key={`${owner}/${repo}`}
             owner={owner || ''}
             repo={repo || ''}
+            webUrl={`https://github.com/${encodeURIComponent(owner || '')}/${encodeURIComponent(repo || '')}/issues/new`}
             disabled={creating}
             onInsert={(markdown) => setBody((prev) => (prev.trim() ? `${prev}\n\n${markdown}` : markdown))}
             onUploadingChange={setUploadingAttachment}

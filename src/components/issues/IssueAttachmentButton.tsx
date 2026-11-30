@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
-import { Loader2, Paperclip } from 'lucide-react';
+import { ExternalLink, Loader2, Paperclip } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { formatFileSize, getIssueAttachmentTarget, uploadIssueAttachment, validateAttachment } from '@/lib/issueAttachments';
-import { MAX_HOSTED_ISSUE_ATTACHMENT_BYTES } from '@/lib/issueAttachmentFormat';
+import { getIssueAttachmentTarget, uploadIssueAttachment, validateAttachment } from '@/lib/issueAttachments';
 import { getToken } from '@/services/github';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
@@ -11,14 +10,15 @@ import i18n from '@/i18n';
 interface IssueAttachmentButtonProps {
   owner: string;
   repo: string;
-  issueNumber?: number;
+  subjectId?: string;
+  webUrl: string;
   disabled?: boolean;
   onInsert: (markdown: string) => void;
   onUploadingChange: (busy: boolean) => void;
 }
 
 export default function IssueAttachmentButton({
-  owner, repo, issueNumber, disabled, onInsert, onUploadingChange,
+  owner, repo, subjectId, webUrl, disabled, onInsert, onUploadingChange,
 }: IssueAttachmentButtonProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<AbortController | null>(null);
@@ -43,7 +43,7 @@ export default function IssueAttachmentButton({
 
     // 先把本地就能判定失败的挑出来，避免用户白等一轮上传
     const accepted = files.filter((file) => {
-      const invalid = validateAttachment(file, MAX_HOSTED_ISSUE_ATTACHMENT_BYTES);
+      const invalid = validateAttachment(file);
       if (invalid) toast.error(`${file.name}：${invalid}`);
       return !invalid;
     });
@@ -57,13 +57,13 @@ export default function IssueAttachmentButton({
     let uploaded = 0;
     let failed = 0;
     try {
-      const target = await getIssueAttachmentTarget(owner, repo);
+      const target = await getIssueAttachmentTarget(owner, repo, subjectId);
       for (let i = 0; i < accepted.length; i += 1) {
         if (signal.aborted || token !== getToken()) return;
         const file = accepted[i];
         setProgress({ current: i + 1, total: accepted.length });
         try {
-          const markdown = await uploadIssueAttachment({ owner, repo, issueNumber, file, target, token, signal });
+          const markdown = await uploadIssueAttachment({ file, target, token, signal });
           if (signal.aborted || token !== getToken()) return;
           onInsert(markdown);
           uploaded += 1;
@@ -102,7 +102,7 @@ export default function IssueAttachmentButton({
     : i18n.t('图片/文件');
 
   return (
-    <>
+    <div className="flex items-center gap-1.5">
       <input ref={inputRef} type="file" multiple className="hidden" onChange={handleChange} />
       <Button
         type="button"
@@ -111,11 +111,17 @@ export default function IssueAttachmentButton({
         className="h-8 text-xs border border-border text-muted-foreground hover:bg-secondary gap-1 shrink-0"
         disabled={busy || disabled || !owner || !repo}
         onClick={() => inputRef.current?.click()}
-        title={`${i18n.t('公开仓库的附件可通过链接访问')} (≤ ${formatFileSize(MAX_HOSTED_ISSUE_ATTACHMENT_BYTES)})`}
+        title={i18n.t('直接上传附件到 GitHub')}
       >
         {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Paperclip className="w-3.5 h-3.5" />}
         {label}
       </Button>
-    </>
+      <Button asChild variant="ghost" size="sm" className="h-8 w-8 p-0 text-muted-foreground">
+        <a href={webUrl} target="_blank" rel="noopener noreferrer"
+          aria-label={i18n.t('在 GitHub 网页上传附件')} title={i18n.t('在 GitHub 网页上传附件')}>
+          <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </Button>
+    </div>
   );
 }

@@ -96,13 +96,23 @@ describe('MarkdownRenderer README 语言切换', () => {
     expect(screen.getByRole('link', { name: 'clip.mp4' })).toBeTruthy();
   });
 
-  it('在评论区播放托管附件，并保留文件链接', () => {
-    const url = 'https://githubm-stats-pages.pages.dev/v1/issue-attachments/c444d649-184b-46af-ad54-cbcff66e68a4/clip.mp4';
-    const { container } = renderMarkdown(`[录屏](${url})`, true);
+  it('在评论区播放 GitHub 附件，并在播放失败后保留链接', () => {
+    const url = 'https://github.com/user-attachments/assets/c444d649-184b-46af-ad54-cbcff66e68a4';
+    const { container } = renderMarkdown(url, true);
     const video = container.querySelector('video');
     expect(video?.getAttribute('src')).toBe(url);
     expect(video?.getAttribute('preload')).toBe('none');
-    expect(screen.getByRole('link', { name: '录屏' })).toHaveAttribute('href', url);
+    expect(screen.getByRole('link', { name: '在 GitHub 查看附件' })).toHaveAttribute('href', url);
+    fireEvent.error(video!);
+    expect(container.querySelector('video')).toBeNull();
+    expect(screen.getByRole('link', { name: '在 GitHub 查看附件' })).toHaveAttribute('href', url);
+  });
+
+  it('保留其他 GitHub 附件的显式下载链接', () => {
+    const url = 'https://github.com/user-attachments/assets/c444d649-184b-46af-ad54-cbcff66e68a4';
+    const { container } = renderMarkdown(`[文档](${url})`, true);
+    expect(container.querySelector('video')).toBeNull();
+    expect(screen.getByRole('link', { name: '文档' })).toHaveAttribute('href', url);
   });
 
   it('保留 GFM 任务列表复选框', () => {

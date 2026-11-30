@@ -794,7 +794,8 @@ export default function IssueDetailPage() {
                   key={`${user.id}:${owner}/${repo}#${number}`}
                   owner={owner || ''}
                   repo={repo || ''}
-                  issueNumber={Number(number)}
+                  subjectId={issue.node_id}
+                  webUrl={`https://github.com/${encodeURIComponent(owner || '')}/${encodeURIComponent(repo || '')}/issues/${issue.number}#issue-comment-box`}
                   disabled={submitting}
                   onInsert={(markdown) => setNewComment((prev) => (prev.trim() ? `${prev}\n\n${markdown}` : markdown))}
                   onUploadingChange={setUploadingAttachment}

@@ -1,211 +1,163 @@
-import { createFileContent, getRepo, getToken } from '@/services/github';
+import { getRepo, getToken } from '@/services/github';
+import { getPreviewMedia } from '@/lib/repoFilePreview';
 import i18n from '@/i18n';
-import {
-  getHostedAttachmentMime, getIssueAttachmentKey, ISSUE_ATTACHMENT_ROUTE, MAX_HOSTED_ISSUE_ATTACHMENT_BYTES,
-} from './issueAttachmentFormat';
 
-/**
- * 单文件上限。
- * contents API 会对内容做 base64 编码，请求体约为原文件的 1.34 倍；
- * 实测同一 PAT 上传 1/3/5/6/8MB 均返回 201，10MB 起开始 401 / 连接被重置。
- * 因此这里留出余量取 8MB，而不是原来的 5MB。
- */
-export const MAX_FILE_SIZE = 8 * 1024 * 1024;
-const ASSET_DIR = 'githubm-assets/issues';
-const HOSTED_ORIGIN = 'https://githubm-stats-pages.pages.dev';
-const ATTACHMENT_SERVICE_ORIGIN = import.meta.env.VITE_ISSUE_ATTACHMENTS_API_URL?.trim().replace(/\/+$/, '') || HOSTED_ORIGIN;
+const API_ORIGIN = 'https://api.github.com';
+const UPLOAD_POLICY = `${API_ORIGIN}/mobile/upload/policy`;
+const MIB = 1024 * 1024;
+const ATTACHMENT_PATH = /^\/(?:user-attachments\/assets|[\w.-]+\/[\w.-]+\/assets\/\d+)\/[a-f\d-]+$/i;
+const S3_HOST = /^(?:[a-z\d.-]+\.)?s3(?:[.-][a-z\d-]+)*\.amazonaws\.com(?:\.cn)?$/i;
 
-export function getHostedIssueVideo(href: string | undefined) {
-  if (!href) return null;
+function parseHttpsUrl(href: string, base?: string): URL | null {
   try {
-    const url = new URL(href);
-    if (url.username || url.password || (url.origin !== HOSTED_ORIGIN && url.origin !== ATTACHMENT_SERVICE_ORIGIN)) return null;
-    const key = getIssueAttachmentKey(url.pathname);
-    if (!key || !getHostedAttachmentMime(key).startsWith('video/')) return null;
-    return { url: url.href, filename: key.split('/')[1] };
+    const url = new URL(href, base);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port ? url : null;
   } catch {
     return null;
   }
 }
 
-/** 浏览器未给出 file.type 时，用扩展名兜底判断是否图片 */
-const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'avif']);
-const EXT_MIME: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  bmp: 'image/bmp',
-  svg: 'image/svg+xml',
-  ico: 'image/x-icon',
-  avif: 'image/avif',
-  pdf: 'application/pdf',
-  zip: 'application/zip',
-  txt: 'text/plain',
-  log: 'text/plain',
-  md: 'text/markdown',
-  json: 'application/json',
-};
-
-function getExtension(name: string): string {
-  const dot = name.lastIndexOf('.');
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : '';
+export function getGitHubAttachmentUrl(href: string | undefined): string | null {
+  if (!href) return null;
+  const url = parseHttpsUrl(href);
+  return url?.origin === 'https://github.com' && ATTACHMENT_PATH.test(url.pathname) ? url.href : null;
 }
 
-export function resolveMime(file: File): string {
-  if (file.type) return file.type;
-  return EXT_MIME[getExtension(file.name)] || 'application/octet-stream';
+function resolveMime(file: File): string {
+  const preview = getPreviewMedia(file.name);
+  if (!file.type || file.type === 'application/octet-stream') return preview?.mime ?? 'application/octet-stream';
+  return file.type;
 }
 
-export function isImageAttachment(file: File): boolean {
-  if (file.type.startsWith('image/')) return true;
-  return IMAGE_EXT.has(getExtension(file.name));
+export function validateAttachment(file: File): string | null {
+  if (!file.name.trim()) return i18n.t('文件名无效，请重命名后再上传');
+  if (!file.size) return i18n.t('文件内容为空，无法上传');
+  const mime = resolveMime(file);
+  const limit = mime.startsWith('image/') ? 10 : mime.startsWith('video/') ? 100 : 25;
+  return file.size > limit * MIB ? i18n.t('文件超过 {{size}}，请压缩后再上传', { size: `${limit} MB` }) : null;
 }
 
-/** 读取文件为纯 base64（不使用 readAsDataURL，避免 text/* 被按字符集改写导致内容损坏） */
-export function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const buffer = reader.result as ArrayBuffer;
-      const bytes = new Uint8Array(buffer);
-      let binary = '';
-      // 分块拼接，避免大文件时 apply/spread 造成栈溢出
-      const CHUNK = 8192;
-      for (let i = 0; i < bytes.length; i += CHUNK) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-      }
-      resolve(btoa(binary));
-    };
-    reader.onerror = () => reject(new Error(i18n.t('读取文件失败')));
-    reader.readAsArrayBuffer(file);
-  });
-}
+export type IssueAttachmentTarget = { subject_id: string } | { repository_id: number };
 
-function sanitizeName(name: string): string {
-  const dot = name.lastIndexOf('.');
-  const ext = dot > 0 ? name.slice(dot) : '';
-  const base = dot > 0 ? name.slice(0, dot) : name;
-  const safeBase = base.replace(/[^\w.-]+/g, '-').slice(0, 40) || 'file';
-  const safeExt = ext.replace(/[^\w.]+/g, '').slice(0, 10);
-  return `${safeBase}${safeExt}`;
-}
-
-function encodePath(path: string): string {
-  return path.split('/').map(encodeURIComponent).join('/');
-}
-
-function timestamp(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-}
-
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/**
- * 上传前的本地校验，返回错误文案；通过校验返回 null。
- * 这里把可能失败的原因尽量前置，避免用户等上传完才看到错误。
- */
-export function validateAttachment(file: File, sizeLimit = MAX_FILE_SIZE): string | null {
-  if (!file.name || file.name.trim().length === 0) return i18n.t('文件名无效，请重命名后再上传');
-  if (file.size === 0) return i18n.t('文件内容为空，无法上传');
-  if (file.size > sizeLimit) {
-    return i18n.t('文件超过 {{size}}，请压缩后再上传', { size: formatFileSize(sizeLimit) });
-  }
-  return null;
+export async function getIssueAttachmentTarget(owner: string, repo: string, subjectId?: string): Promise<IssueAttachmentTarget> {
+  if (subjectId) return { subject_id: subjectId };
+  const data = await getRepo(owner, repo);
+  return { repository_id: data.id };
 }
 
 interface UploadAttachmentParams {
-  owner: string;
-  repo: string;
-  issueNumber?: number;
   file: File;
   target: IssueAttachmentTarget;
   token: string;
   signal: AbortSignal;
 }
 
-interface IssueAttachmentTarget {
-  hosted: boolean;
-  canWrite: boolean;
-  branch: string;
-}
-
-export async function getIssueAttachmentTarget(owner: string, repo: string): Promise<IssueAttachmentTarget> {
-  const data = await getRepo(owner, repo);
-  return {
-    hosted: data.private === false && data.visibility !== 'internal',
-    canWrite: data.permissions?.push === true,
-    branch: data.default_branch,
-  };
-}
-
-function attachmentMarkdown(name: string, url: string, inlineImage: boolean): string {
-  const label = name.replace(/[\r\n]+/g, ' ').replace(/[\\[\]]/g, '\\$&');
-  return `${inlineImage ? '!' : ''}[${label}](${url})`;
+interface UploadPolicy {
+  upload_url?: string;
+  form?: Record<string, unknown>;
+  header?: Record<string, unknown>;
+  asset?: { name?: string; href?: string };
+  asset_upload_url?: string;
 }
 
 function ensureUploadSession(token: string, signal: AbortSignal) {
   if (signal.aborted || token !== getToken()) throw new DOMException('Upload cancelled', 'AbortError');
 }
 
-async function uploadHostedAttachment({
-  owner, repo, issueNumber, file, token, signal,
-}: UploadAttachmentParams): Promise<string | null> {
-  const invalid = validateAttachment(file, MAX_HOSTED_ISSUE_ATTACHMENT_BYTES);
-  if (invalid) throw new Error(invalid);
-  const url = new URL(ISSUE_ATTACHMENT_ROUTE, ATTACHMENT_SERVICE_ORIGIN);
-  url.search = new URLSearchParams({ owner, repo, name: file.name, size: String(file.size) }).toString();
-  if (issueNumber !== undefined) url.searchParams.set('issue', String(issueNumber));
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
-    credentials: 'omit',
-    redirect: 'error',
-    body: file,
-    signal,
-  });
-  const payload = await response.json().catch(() => null) as { path?: string; error?: string } | null;
-  if ((response.status === 404 && payload?.error === 'not_found')
-    || (response.status === 503 && payload?.error === 'storage_unavailable')) return null;
-  if (response.status === 401) throw new Error(i18n.t('GitHub 登录已失效，请重新登录'));
-  if (response.status === 429) throw new Error(i18n.t('已达今日附件上传额度，请稍后重试'));
-  if (response.status === 403 || response.status === 404) throw new Error(i18n.t('当前议题不允许上传公开附件'));
-  if (response.status === 413) {
-    throw new Error(i18n.t('文件超过 {{size}}，请压缩后再上传', { size: formatFileSize(MAX_HOSTED_ISSUE_ATTACHMENT_BYTES) }));
+async function fetchAttachment(url: string | URL, options: RequestInit, token: string, signal: AbortSignal) {
+  ensureUploadSession(token, signal);
+  try {
+    return await fetch(url, { ...options, credentials: 'omit', redirect: 'error', signal });
+  } catch {
+    ensureUploadSession(token, signal);
+    throw new Error(i18n.t('当前环境无法直传附件，请使用 GitHub 网页上传'));
   }
-  const path = payload?.path;
-  if (!response.ok || !path || !getIssueAttachmentKey(path)) throw new Error(i18n.t('附件上传失败，请稍后重试'));
-  return attachmentMarkdown(file.name, new URL(path, url).href, getHostedAttachmentMime(path).startsWith('image/'));
 }
 
-export async function uploadIssueAttachment(params: UploadAttachmentParams): Promise<string> {
-  const { owner, repo, file, target, signal, token } = params;
-  ensureUploadSession(token, signal);
-  if (target.hosted) {
-    const hosted = await uploadHostedAttachment(params);
-    if (hosted) return hosted;
-    if (!target.canWrite) throw new Error(i18n.t('公开附件服务暂不可用，请稍后重试'));
+async function readJSON<T>(response: Response): Promise<T | null> {
+  try {
+    const data: unknown = await response.json();
+    return data && typeof data === 'object' && !Array.isArray(data) ? data as T : null;
+  } catch {
+    return null;
   }
-  if (!target.canWrite) throw new Error(i18n.t('上传私有仓库附件需要仓库写入权限'));
+}
+
+async function requireGitHubSuccess(response: Response, stage: 'policy' | 'confirm') {
+  if (response.ok) return;
+  if (response.status === 401) throw new Error(i18n.t('GitHub 登录已失效，请重新登录'));
+  if (response.status === 429 || response.headers.has('Retry-After') || response.headers.get('X-RateLimit-Remaining') === '0') {
+    throw new Error(i18n.t('GitHub 上传请求受限，请稍后重试'));
+  }
+  if ([403, 404].includes(response.status)) {
+    throw new Error(i18n.t('GitHub 拒绝了直传请求，请使用 GitHub 网页上传'));
+  }
+  const detail = await readJSON<{ message?: string; errors?: Array<{ field?: string }> }>(response);
+  if (response.status === 413 || (Array.isArray(detail?.errors) && detail.errors.some(error => error?.field === 'size'))) {
+    throw new Error(i18n.t('文件超过 GitHub 对当前仓库的上传大小限制'));
+  }
+  const message = stage === 'policy' ? i18n.t('GitHub 未签发附件上传凭据') : i18n.t('GitHub 未确认附件上传');
+  const reason = typeof detail?.message === 'string' ? detail.message : `HTTP ${response.status}`;
+  throw new Error(`${message}（${reason}）`);
+}
+
+function attachmentMarkdown(name: string, url: string, mime: string): string {
+  if (mime.startsWith('video/')) return url;
+  const label = name.replace(/[\r\n]+/g, ' ').replace(/[\\[\]]/g, '\\$&');
+  return `${mime.startsWith('image/') ? '!' : ''}[${label}](${url})`;
+}
+
+export async function uploadIssueAttachment({ file, target, token, signal }: UploadAttachmentParams): Promise<string> {
+  ensureUploadSession(token, signal);
   const invalid = validateAttachment(file);
   if (invalid) throw new Error(invalid);
-  const suffix = Math.random().toString(36).slice(2, 7);
-  const path = `${ASSET_DIR}/${timestamp()}-${suffix}-${sanitizeName(file.name)}`;
-  const content = await fileToBase64(file);
-  ensureUploadSession(token, signal);
-  await createFileContent(owner, repo, path, {
-    message: `chore(assets): 上传 Issue 附件 ${file.name}`,
-    content,
-    branch: target.branch,
-  });
+  const contentType = resolveMime(file);
+  const apiHeaders = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
 
-  const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(target.branch)}/${encodePath(path)}`;
-  return attachmentMarkdown(file.name, rawUrl, isImageAttachment(file));
+  const response = await fetchAttachment(UPLOAD_POLICY, {
+    headers: apiHeaders,
+    method: 'POST',
+    body: JSON.stringify({ ...target, name: file.name, size: file.size, content_type: contentType }),
+  }, token, signal);
+  await requireGitHubSuccess(response, 'policy');
+  const policy = await readJSON<UploadPolicy>(response);
+  const storage = typeof policy?.upload_url === 'string' ? parseHttpsUrl(policy.upload_url) : null;
+  const confirmation = typeof policy?.asset_upload_url === 'string'
+    ? parseHttpsUrl(policy.asset_upload_url, API_ORIGIN) : null;
+  if (!storage || !S3_HOST.test(storage.hostname) || !policy?.form || typeof policy.form !== 'object' || Array.isArray(policy.form)
+    || (policy.asset_upload_url && confirmation?.origin !== API_ORIGIN)) {
+    throw new Error(i18n.t('GitHub 返回了无效的附件上传地址'));
+  }
+
+  const form = new FormData();
+  for (const [key, value] of Object.entries(policy.form)) {
+    if (typeof value === 'string' && key !== 'file') form.append(key, value);
+  }
+  form.append('file', file.type === contentType ? file : file.slice(0, file.size, contentType),
+    typeof policy.asset?.name === 'string' && policy.asset.name ? policy.asset.name : file.name);
+
+  // The upload is authenticated by the signed form. Only the GitHub API receives the GitHub token.
+  const storageHeaders = new Headers();
+  for (const [key, value] of Object.entries(policy.header ?? {})) {
+    if (/^x-amz-[a-z\d-]+$/i.test(key) && typeof value === 'string') storageHeaders.set(key, value);
+  }
+  const uploaded = await fetchAttachment(storage, { method: 'POST', headers: storageHeaders, body: form }, token, signal);
+  if (!uploaded.ok) {
+    throw new Error(`${i18n.t('附件上传失败，请稍后重试')}（HTTP ${uploaded.status}）`);
+  }
+  const storageAsset = await readJSON<{ href?: string }>(uploaded);
+  let href = getGitHubAttachmentUrl(storageAsset?.href);
+  if (!href && confirmation) {
+    const confirmed = await fetchAttachment(confirmation, { headers: apiHeaders, method: 'PUT', body: '' }, token, signal);
+    await requireGitHubSuccess(confirmed, 'confirm');
+    const asset = await readJSON<{ href?: string; asset?: { href?: string } }>(confirmed);
+    href = getGitHubAttachmentUrl(asset?.href ?? asset?.asset?.href ?? policy.asset?.href);
+  }
+  ensureUploadSession(token, signal);
+  if (!href) throw new Error(i18n.t('GitHub 未返回有效的附件链接'));
+  return attachmentMarkdown(file.name, href, contentType);
 }

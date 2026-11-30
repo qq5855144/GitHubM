@@ -1,13 +1,6 @@
 name: Deploy Stats Worker
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'worker/**'
-      - 'stats-pages/**'
-      - 'src/lib/issueAttachmentFormat.ts'
-      - '.github/workflows/deploy-stats-worker.yml'
   workflow_dispatch:
 
 permissions:
@@ -58,13 +51,7 @@ jobs:
         working-directory: worker
         run: |
           set -o pipefail
-          if ! npx wrangler deploy 2>&1 | tee /tmp/wrangler-deploy.log; then
-            if ! grep -q 'code: 10085' /tmp/wrangler-deploy.log; then
-              exit 1
-            fi
-            npx wrangler r2 bucket create githubm-issue-attachments --update-config=false
-            npx wrangler deploy 2>&1 | tee /tmp/wrangler-deploy.log
-          fi
+          npx wrangler deploy 2>&1 | tee /tmp/wrangler-deploy.log
           WORKER_URL=$(grep -Eo 'https://[A-Za-z0-9._-]+\.workers\.dev' /tmp/wrangler-deploy.log | tail -n 1 || true)
           echo "url=$WORKER_URL" >> "$GITHUB_OUTPUT"
           {
@@ -79,13 +66,15 @@ jobs:
         run: npx --yes wrangler@4 pages deploy public --project-name githubm-stats-pages --branch main --commit-dirty=true
 
       - name: 验证健康检查
-        env:
-          STATS_API_URL: ${{ vars.VITE_STATS_API_URL }}
         run: |
-          set -o pipefail
-          PAGES_URL="https://githubm-stats-pages.pages.dev"
-          URL="${STATS_API_URL:-$PAGES_URL}"
-          curl -fsS --retry 5 --retry-delay 3 "${URL%/}/health"
+          URL="${{ vars.VITE_STATS_API_URL }}"
+          if [ -z "$URL" ]; then
+            URL="${{ steps.deploy.outputs.url }}"
+          fi
+          if [ -z "$URL" ]; then
+            echo "未配置 VITE_STATS_API_URL，且未从部署日志识别 Worker URL"
+            exit 1
+          fi
+          curl -fsS --retry 5 --retry-delay 3 "$URL/health"
           echo
-          curl -fsS --retry 5 --retry-delay 3 "$PAGES_URL/v1/issue-attachments" | jq -e '.available == true'
           echo "Worker URL: $URL"

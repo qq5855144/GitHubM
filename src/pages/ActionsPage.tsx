@@ -566,7 +566,7 @@ function LogPanel({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="overflow-y-auto max-h-96 p-3 font-mono text-xs leading-relaxed text-[#e6edf3]"
+        className="max-h-96 overflow-y-auto overscroll-y-contain p-3 font-mono text-xs leading-relaxed text-[#e6edf3]"
       >
         {loading ? (
           <div className="flex items-center gap-2 text-muted-foreground py-4">
@@ -1434,62 +1434,64 @@ export default function ActionsPage() {
 
   return (
     <>
-    <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
-      {/* 面包屑 */}
-      <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
-        <button type="button" className="hover:text-accent" onClick={() => navigate('/repos')}>{i18n.t('仓库')}</button>
-        <ChevronRight className="w-3 h-3" />
-        <button type="button" className="hover:text-accent" onClick={() => navigate(`/repos/${owner}/${repo}`)}>{owner}/{repo}</button>
-        <ChevronRight className="w-3 h-3" />
-        {selectedRun ? (
-          <button type="button" className="text-muted-foreground hover:text-accent" onClick={closeRunDetail}>Actions</button>
-        ) : (
-          <span className="text-foreground">Actions</span>
-        )}
-        {selectedRun && (
-          <>
-            <ChevronRight className="w-3 h-3" />
-            <span className="text-foreground truncate">#{selectedRun.run_number}</span>
-          </>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <Zap className="w-5 h-5 text-primary shrink-0" />
-          <h1 className="text-xl font-bold text-foreground truncate">
-            {selectedRun ? i18n.t('Actions 运行详情') : i18n.t('Actions 工作流')}
-          </h1>
+    <div className="desktop-page max-w-6xl">
+      <div className="desktop-page-toolbar">
+        {/* 面包屑 */}
+        <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
+          <button type="button" className="hover:text-accent" onClick={() => navigate('/repos')}>{i18n.t('仓库')}</button>
+          <ChevronRight className="w-3 h-3" />
+          <button type="button" className="hover:text-accent" onClick={() => navigate(`/repos/${owner}/${repo}`)}>{owner}/{repo}</button>
+          <ChevronRight className="w-3 h-3" />
+          {selectedRun ? (
+            <button type="button" className="text-muted-foreground hover:text-accent" onClick={closeRunDetail}>Actions</button>
+          ) : (
+            <span className="text-foreground">Actions</span>
+          )}
+          {selectedRun && (
+            <>
+              <ChevronRight className="w-3 h-3" />
+              <span className="text-foreground truncate">#{selectedRun.run_number}</span>
+            </>
+          )}
         </div>
-        {canManage && !selectedRun && (
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-9 w-9 bg-card border-border"
-              onClick={() => navigate(`/repos/${owner}/${repo}/actions/secrets`)}
-              title={i18n.t('Actions 密钥与变量')}
-            >
-              <KeyRound className="w-4 h-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-9 w-9 bg-card border-border"
-              onClick={() => loadRuns(1)}
-              disabled={loadingRuns}
-              title={i18n.t('刷新运行记录')}
-            >
-              <RefreshCw className={`w-4 h-4 ${loadingRuns ? 'animate-spin' : ''}`} />
-            </Button>
+
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Zap className="w-5 h-5 text-primary shrink-0" />
+            <h1 className="text-xl font-bold text-foreground truncate">
+              {selectedRun ? i18n.t('Actions 运行详情') : i18n.t('Actions 工作流')}
+            </h1>
           </div>
-        )}
+          {canManage && !selectedRun && (
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-9 w-9 bg-card border-border"
+                onClick={() => navigate(`/repos/${owner}/${repo}/actions/secrets`)}
+                title={i18n.t('Actions 密钥与变量')}
+              >
+                <KeyRound className="w-4 h-4" />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-9 w-9 bg-card border-border"
+                onClick={() => loadRuns(1)}
+                disabled={loadingRuns}
+                title={i18n.t('刷新运行记录')}
+              >
+                <RefreshCw className={`w-4 h-4 ${loadingRuns ? 'animate-spin' : ''}`} />
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)] gap-4 items-start">
+      <div className="grid grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)] gap-4 items-start lg:min-h-0 lg:flex-1 lg:items-stretch">
         {/* 工作流列表 */}
-        <div className="hidden md:flex md:flex-col bg-card border border-border rounded-xl overflow-hidden md:sticky md:top-4">
-          <div className="px-3 py-3 border-b border-border bg-secondary/30 space-y-2">
+        <div className="hidden min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-card md:flex md:sticky md:top-[calc(var(--layout-header-height)+1rem)] lg:static">
+          <div className="shrink-0 space-y-2 border-b border-border bg-secondary/30 px-3 py-3">
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium text-foreground">{i18n.t('工作流')}</p>
               <Badge variant="outline" className="text-[10px] border-border text-muted-foreground">{workflows.length}</Badge>
@@ -1511,7 +1513,7 @@ export default function ActionsPage() {
               {workflowSearch ? i18n.t('没有匹配的工作流') : i18n.t('暂无工作流')}
             </div>
           ) : (
-            <div className="divide-y divide-border max-h-[calc(100vh-18rem)] overflow-y-auto">
+            <div className="min-h-0 divide-y divide-border overflow-y-auto overscroll-y-contain max-lg:max-h-[calc(100vh-18rem)]" tabIndex={0} role="region" aria-label={i18n.t('工作流')}>
               {filteredWorkflows.map((wf) => {
                 const selected = selectedWorkflow === String(wf.id);
                 const active = wf.state === 'active';
@@ -1571,7 +1573,7 @@ export default function ActionsPage() {
         </div>
 
         {/* 运行记录 */}
-        <div className="min-w-0 space-y-3">
+        <div data-route-scroll="desktop" className="min-w-0 space-y-3 lg:overflow-y-auto lg:overscroll-y-contain" tabIndex={0} role="region" aria-label={i18n.t('运行记录')}>
           {selectedRun ? (
             <RunDetail
               owner={owner!}
@@ -1589,8 +1591,8 @@ export default function ActionsPage() {
             </div>
           ) : (
             <>
-              <div className="bg-card border border-border rounded-xl p-3 space-y-2">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="space-y-2 rounded-xl border border-border bg-card p-3 lg:sticky lg:top-0 lg:z-10">
+                <div className="flex flex-wrap items-center gap-2">
                   <Select value={selectedWorkflow} onValueChange={(v) => { setSelectedWorkflow(v); setSelectedRun(null); }}>
                     <SelectTrigger className="bg-secondary border-border text-foreground w-full sm:w-56 h-9 text-sm">
                       <SelectValue placeholder={i18n.t('工作流')} />

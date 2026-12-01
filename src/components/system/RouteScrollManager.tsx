@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
+import { getRouteScrollElement, scrollRouteTo } from '@/lib/route-scroll';
 
 const SCROLL_KEY_PREFIX = 'githubm_scroll_position:';
 const RESTORE_TIMEOUT_MS = 2000;
@@ -94,7 +95,7 @@ export default function RouteScrollManager() {
 
     if (!shouldRestore) {
       restoringRef.current = false;
-      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      scrollRouteTo(0);
       return;
     }
 
@@ -112,9 +113,12 @@ export default function RouteScrollManager() {
     const apply = () => {
       if (cancelled) return;
       const elapsed = Date.now() - startedAt;
-      const maxTop = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-      window.scrollTo({ top: Math.min(target, maxTop), left: 0, behavior: 'auto' });
-      const reached = Math.abs(window.scrollY - target) <= 2;
+      const element = getRouteScrollElement();
+      const maxTop = Math.max(0, element
+        ? element.scrollHeight - element.clientHeight
+        : document.documentElement.scrollHeight - window.innerHeight);
+      scrollRouteTo(Math.min(target, maxTop), 'auto', element);
+      const reached = Math.abs((element?.scrollTop ?? window.scrollY) - target) <= 2;
       if (elapsed >= RESTORE_TIMEOUT_MS) {
         restoringRef.current = false;
         return;
@@ -143,19 +147,30 @@ export default function RouteScrollManager() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let raf = 0;
-    const handleScroll = () => {
-      // 恢复过程中的位置由恢复逻辑决定，不写入记忆值
+    const scheduleSave = (element: HTMLElement | null) => {
       if (restoringRef.current) return;
+      const key = keyRef.current;
       window.cancelAnimationFrame(raf);
       raf = window.requestAnimationFrame(() => {
-        if (restoringRef.current) return;
-        saveScrollPosition(keyRef.current, window.scrollY);
+        if (restoringRef.current || key !== keyRef.current || element !== getRouteScrollElement()) return;
+        saveScrollPosition(key, element?.scrollTop ?? window.scrollY);
       });
     };
-    window.addEventListener('scroll', handleScroll, { passive: true });
+    const handleWindowScroll = () => {
+      if (!getRouteScrollElement()) scheduleSave(null);
+    };
+    const handlePaneScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.hasAttribute('data-route-scroll') && target === getRouteScrollElement()) {
+        scheduleSave(target);
+      }
+    };
+    window.addEventListener('scroll', handleWindowScroll, { passive: true });
+    document.addEventListener('scroll', handlePaneScroll, { capture: true, passive: true });
     return () => {
       window.cancelAnimationFrame(raf);
-      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('scroll', handleWindowScroll);
+      document.removeEventListener('scroll', handlePaneScroll, true);
     };
   }, []);
 

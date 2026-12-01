@@ -119,7 +119,7 @@ const bottomTabs = [
   { label: i18n.t('我的'),  path: '/settings',     icon: User },
 ];
 
-function MobileBottomNav({ sidebarCollapsed, insideChat = false }: { sidebarCollapsed: boolean; insideChat?: boolean }) {
+function BottomNav({ inViewport = false }: { inViewport?: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -130,10 +130,8 @@ function MobileBottomNav({ sidebarCollapsed, insideChat = false }: { sidebarColl
   return (
     <nav
       className={cn(
-        'bottom-0 left-0 right-0 z-50 bg-sidebar border-t border-border',
-        insideChat ? 'absolute' : 'fixed',
-        'flex items-center h-16 safe-area-inset-bottom',
-        sidebarCollapsed ? 'lg:left-14' : 'lg:left-56'
+        'z-50 flex h-16 shrink-0 items-center border-t border-border bg-sidebar',
+        inViewport ? 'relative' : 'fixed inset-x-0 bottom-0 lg:relative',
       )}
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
@@ -183,9 +181,9 @@ function SidebarNav({
   };
 
   return (
-    <div className="flex flex-col h-full bg-sidebar border-r border-sidebar-border/50">
+    <div className="flex h-full min-h-0 flex-col bg-sidebar border-r border-sidebar-border/50">
       {/* Logo 区域 */}
-      <div className={cn('flex items-center gap-3 px-4 py-4 border-b border-sidebar-border', collapsed && 'justify-center px-3')}>
+      <div className={cn('flex shrink-0 items-center gap-3 px-4 py-4 border-b border-sidebar-border', collapsed && 'justify-center px-3')}>
         <div className="w-8 h-8 shrink-0 flex items-center justify-center">
           <AppLogo size={28} />
         </div>
@@ -207,7 +205,7 @@ function SidebarNav({
 
       {/* 用户头像 */}
       {user && (
-        <div className={cn('flex items-center gap-3 px-4 py-3 border-b border-sidebar-border', collapsed && 'justify-center px-3')}>
+        <div className={cn('flex shrink-0 items-center gap-3 px-4 py-3 border-b border-sidebar-border', collapsed && 'justify-center px-3')}>
           <Avatar className="w-8 h-8 shrink-0 ring-2 ring-primary/20">
             <AvatarImage src={user.avatar_url} alt={user.login} />
             <AvatarFallback className="bg-primary/20 text-primary text-xs font-semibold">
@@ -224,7 +222,7 @@ function SidebarNav({
       )}
 
       {/* 导航菜单 */}
-      <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
+      <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-y-contain p-2">
         {navItems.map((item) => {
           const isActive = location.pathname === item.path ||
             (item.path !== '/' && location.pathname.startsWith(item.path));
@@ -356,12 +354,16 @@ function SidebarNav({
   );
 }
 
-export default function MainLayout({ children, active = true, chatViewport }: {
+export type MainLayoutMode = 'scroll' | 'desktop-panes' | 'viewport-panes';
+
+export default function MainLayout({ children, active = true, chatViewport, mode = 'scroll' }: {
   children: React.ReactNode;
   active?: boolean;
+  mode?: MainLayoutMode;
   chatViewport?: ChatViewport | null;
 }) {
   const isNativeApp = Boolean((window as Window & { AndroidBridge?: unknown }).AndroidBridge);
+  const inViewport = mode === 'viewport-panes';
   const keyboardOpen = chatViewport?.keyboardOpen === true;
   const showHeader = !keyboardOpen || !chatViewport || chatViewport.height >= 230;
   const [collapsed, setCollapsed] = useState(false);
@@ -444,16 +446,19 @@ export default function MainLayout({ children, active = true, chatViewport }: {
       className={cn(
         'flex w-full bg-background [--layout-header-inset:0px] [--layout-header-height:calc(3.5rem+var(--layout-header-inset))]',
         !isNativeApp && !keyboardOpen && 'supports-[padding-top:env(safe-area-inset-top)]:[--layout-header-inset:env(safe-area-inset-top,0px)]',
-        collapsed ? 'lg:[--layout-sidebar-width:3.5rem]' : 'lg:[--layout-sidebar-width:14rem]',
-        chatViewport ? 'fixed inset-x-0 overflow-hidden' : 'min-h-screen'
+        inViewport
+          ? 'h-screen overflow-hidden supports-[height:100dvh]:h-dvh'
+          : 'min-h-screen lg:h-screen lg:min-h-0 lg:overflow-hidden lg:supports-[height:100dvh]:h-dvh',
+        chatViewport && 'fixed inset-x-0',
       )}
+      data-compact-keyboard={keyboardOpen && chatViewport.height < 420 ? true : undefined}
       style={chatViewport ? { top: chatViewport.top, height: chatViewport.height } : undefined}
     >
       <AutoTranslatorInit />
       {/* 桌面端侧边栏 */}
       <aside
         className={cn(
-          'hidden lg:flex flex-col shrink-0 transition-all duration-200',
+          'hidden min-h-0 shrink-0 flex-col transition-[width] duration-200 lg:flex',
           collapsed ? 'w-14' : 'w-56'
         )}
       >
@@ -461,14 +466,12 @@ export default function MainLayout({ children, active = true, chatViewport }: {
       </aside>
 
       {/* 主内容区 */}
-      <div className={cn("flex min-w-0 flex-1 flex-col", chatViewport && "min-h-0")}>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* 顶部导航栏 */}
         <header className={cn(
           "z-40 h-[var(--layout-header-height)] shrink-0 items-center gap-3 border-b border-border bg-card/95 px-4 pt-[var(--layout-header-inset)] backdrop-blur-sm",
           showHeader ? "flex" : "hidden",
-          chatViewport
-            ? "relative"
-            : "fixed inset-x-0 top-0 lg:left-[var(--layout-sidebar-width)] lg:transition-[left] lg:duration-200",
+          inViewport ? "relative" : "fixed inset-x-0 top-0 lg:relative",
         )}>
           {/* 移动端菜单按钮 */}
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -487,6 +490,7 @@ export default function MainLayout({ children, active = true, chatViewport }: {
             variant="ghost"
             size="icon"
             className="topbar-icon hidden lg:flex text-muted-foreground hover:bg-secondary"
+            aria-label={i18n.t(collapsed ? '展开侧栏' : '折叠侧栏')}
             onClick={() => setCollapsed(!collapsed)}
           >
             {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
@@ -608,16 +612,22 @@ export default function MainLayout({ children, active = true, chatViewport }: {
           </div>
         </header>
 
-        {/* 页面内容 — Web 端统一为底部导航栏留出高度，APK 内由原生导航栏占位 */}
-        <main className={cn(
-          "flex-1 overflow-x-hidden",
-          chatViewport ? "flex min-h-0 flex-col overflow-hidden" : "pt-[var(--layout-header-height)]",
-          !isNativeApp && !keyboardOpen && "pb-16",
-        )}>
+        <main
+          data-route-scroll={mode === 'scroll' ? 'desktop' : undefined}
+          className={cn(
+            'min-w-0 flex-1',
+            inViewport
+              ? 'flex min-h-0 flex-col overflow-hidden'
+              : 'overflow-x-clip pt-[var(--layout-header-height)] lg:min-h-0 lg:pt-0',
+            !inViewport && !isNativeApp && 'pb-16 lg:pb-0',
+            mode === 'scroll' && 'lg:overflow-y-auto lg:overscroll-y-contain',
+            mode === 'desktop-panes' && 'lg:flex lg:flex-col lg:overflow-hidden',
+          )}
+        >
           {children}
         </main>
+        {!keyboardOpen && <BottomNav inViewport={inViewport} />}
       </div>
-      {!keyboardOpen && <MobileBottomNav sidebarCollapsed={collapsed} insideChat={Boolean(chatViewport)} />}
     </div>
   );
 }

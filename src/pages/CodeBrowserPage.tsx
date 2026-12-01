@@ -1096,8 +1096,8 @@ export default function CodeBrowserPage() {
   }
 
   return (
-    <MainLayout>
-    <div className="flex flex-col h-full w-full overflow-hidden bg-background text-foreground">
+    <MainLayout mode="desktop-panes">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-background text-foreground">
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* ─── 桌面端：Activity Bar ─── */}
         <div className="hidden md:flex flex-col w-12 border-r border-border bg-sidebar shrink-0 items-center py-3 gap-4 z-10">
@@ -1489,7 +1489,7 @@ export default function CodeBrowserPage() {
           </div>
 
           {/* 内容区域 */}
-          <div className="flex-1 min-h-0 overflow-y-auto">
+          <div data-route-scroll="desktop" className="min-h-0 flex-1 overflow-y-auto lg:overscroll-y-contain">
       <div className="bg-card border-x-0 overflow-hidden">
         {loading ? (
           <div className="p-4 space-y-2">

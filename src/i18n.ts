@@ -11,6 +11,8 @@ const resources = {
         "加载预览中…": "Loading preview…",
         "无法预览 PDF，请下载后查看": "Could not preview this PDF. Download it to view it.",
         "文件内容为空": "This file is empty",
+        "折叠侧栏": "Collapse sidebar",
+        "展开侧栏": "Expand sidebar",
         "上传附件到仓库": "Upload attachments to the repository",
         "返回我的收藏": "Back to starred repositories",
         "文件超过 {{size}}，请压缩后再上传": "The file exceeds {{size}}. Compress it before uploading.",

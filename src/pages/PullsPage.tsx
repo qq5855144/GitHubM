@@ -1,5 +1,6 @@
 // PR 列表页
 
+import PageScrollArea from '@/components/layouts/PageScrollArea';
 import { useState, useEffect, useCallback, useRef, type FormEvent } from 'react';
 import { Link, useLocation, useNavigationType, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -138,157 +139,160 @@ function PullList({ owner, repo, stateFilter, sortField, cacheKey }: {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-4 max-w-4xl mx-auto">
-      {/* 面包屑 */}
-      <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
-        <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate('/repos')}>{i18n.t('仓库')}</button>
-        <ChevronRight className="w-3 h-3" />
-        <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate(`/repos/${owner}/${repo}`)}>{owner}/{repo}</button>
-        <ChevronRight className="w-3 h-3" />
-        <span className="text-foreground">Pull Requests</span>
-      </div>
-
-      {/* 页头 */}
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-bold text-foreground">Pull Requests</h1>
-        <Button className="bg-primary text-primary-foreground hover:bg-primary/90 shrink-0" onClick={() => navigate(`${pullsPath}/new`, { state: { fromList } })}>
-          <Plus className="w-4 h-4 mr-1.5" />{i18n.t('新建 PR')}
-        </Button>
-      </div>
-
-      {/* 筛选栏 */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-2.5">
-        <div className="flex shrink-0 items-center gap-1">
-          {(['open', 'closed', 'all'] as PrState[]).map((state) => {
-            const labels: Record<PrState, string> = { open: i18n.t('开放'), closed: i18n.t('已结束'), all: i18n.t('全部') };
-            return (
-              <button
-                key={state}
-                type="button"
-                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs transition-colors sm:text-sm ${stateFilter === state ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-                aria-pressed={stateFilter === state}
-                onClick={() => { if (stateFilter !== state) changeFilter('state', state); }}
-              >
-                {labels[state]}
-              </button>
-            );
-          })}
+    <div className="desktop-page max-w-4xl">
+      <div className="desktop-page-toolbar">
+        {/* 面包屑 */}
+        <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
+          <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate('/repos')}>{i18n.t('仓库')}</button>
+          <ChevronRight className="w-3 h-3" />
+          <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate(`/repos/${owner}/${repo}`)}>{owner}/{repo}</button>
+          <ChevronRight className="w-3 h-3" />
+          <span className="text-foreground">Pull Requests</span>
         </div>
-        <div className="ml-auto shrink-0">
-          <Select value={sortField} onValueChange={(v) => changeFilter('sort', v)}>
-            <SelectTrigger aria-label={i18n.t('排序')} className="h-8 w-[108px] whitespace-nowrap bg-secondary border-border text-xs text-foreground">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="bg-popover border-border">
-              <SelectItem value="created" className="text-foreground">{i18n.t('创建时间')}</SelectItem>
-              <SelectItem value="updated" className="text-foreground">{i18n.t('更新时间')}</SelectItem>
-              <SelectItem value="popularity" className="text-foreground">{i18n.t('热度')}</SelectItem>
-              <SelectItem value="long-running" className="text-foreground">{i18n.t('持续时间')}</SelectItem>
-            </SelectContent>
-          </Select>
+
+        {/* 页头 */}
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-xl font-bold text-foreground">Pull Requests</h1>
+          <Button className="bg-primary text-primary-foreground hover:bg-primary/90 shrink-0" onClick={() => navigate(`${pullsPath}/new`, { state: { fromList } })}>
+            <Plus className="w-4 h-4 mr-1.5" />{i18n.t('新建 PR')}
+          </Button>
         </div>
+
+        {/* 筛选栏 */}
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-2.5">
+          <div className="flex shrink-0 items-center gap-1">
+            {(['open', 'closed', 'all'] as PrState[]).map((state) => {
+              const labels: Record<PrState, string> = { open: i18n.t('开放'), closed: i18n.t('已结束'), all: i18n.t('全部') };
+              return (
+                <button
+                  key={state}
+                  type="button"
+                  className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs transition-colors sm:text-sm ${stateFilter === state ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                  aria-pressed={stateFilter === state}
+                  onClick={() => { if (stateFilter !== state) changeFilter('state', state); }}
+                >
+                  {labels[state]}
+                </button>
+              );
+            })}
+          </div>
+          <div className="ml-auto shrink-0">
+            <Select value={sortField} onValueChange={(v) => changeFilter('sort', v)}>
+              <SelectTrigger aria-label={i18n.t('排序')} className="h-8 w-[108px] whitespace-nowrap bg-secondary border-border text-xs text-foreground">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="bg-popover border-border">
+                <SelectItem value="created" className="text-foreground">{i18n.t('创建时间')}</SelectItem>
+                <SelectItem value="updated" className="text-foreground">{i18n.t('更新时间')}</SelectItem>
+                <SelectItem value="popularity" className="text-foreground">{i18n.t('热度')}</SelectItem>
+                <SelectItem value="long-running" className="text-foreground">{i18n.t('持续时间')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <form onSubmit={jumpToPull} className="flex items-center gap-2">
+          <Input value={numberQuery} onChange={(event) => setNumberQuery(event.target.value)} inputMode="numeric" placeholder={i18n.t('输入 PR 编号，例如 #123')} aria-label={i18n.t('PR 编号')} className="min-w-0" />
+          <Button type="submit" variant="outline" disabled={!canJump} className="shrink-0 gap-1.5"><ArrowRight className="h-4 w-4" />{i18n.t('打开 PR')}</Button>
+        </form>
       </div>
-
-      <form onSubmit={jumpToPull} className="flex items-center gap-2">
-        <Input value={numberQuery} onChange={(event) => setNumberQuery(event.target.value)} inputMode="numeric" placeholder={i18n.t('输入 PR 编号，例如 #123')} aria-label={i18n.t('PR 编号')} className="min-w-0" />
-        <Button type="submit" variant="outline" disabled={!canJump} className="shrink-0 gap-1.5"><ArrowRight className="h-4 w-4" />{i18n.t('打开 PR')}</Button>
-      </form>
-
-      {/* PR 列表 */}
-      <div className="bg-card border border-border rounded-lg overflow-hidden">
-        {loading && !snapshot ? (
-          <div className="divide-y divide-border">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="p-4">
-                <Skeleton className="h-5 w-2/3 bg-muted mb-2" />
-                <Skeleton className="h-4 w-1/2 bg-muted" />
-              </div>
-            ))}
-          </div>
-        ) : !snapshot && error ? (
-          <div className="space-y-3 p-4 text-center" role="alert">
-            <p className="break-words text-sm text-destructive">{error}</p>
-            <Button variant="outline" onClick={() => loadPulls(null)}>{i18n.t('重试')}</Button>
-          </div>
-        ) : pulls.length === 0 ? (
-          <div className="py-16 text-center">
-            <GitPullRequest className="w-12 h-12 text-muted-foreground mx-auto mb-3" />
-            <p className="text-foreground font-medium">{i18n.t('暂无 Pull Request')}</p>
-          </div>
-        ) : (
-          <div className="divide-y divide-border">
-            {pulls.map((pr) => (
-              <article key={pr.id} className="group relative p-4 transition-colors hover:bg-secondary/50">
-                <div className="flex items-start gap-3">
-                  <div className="mt-0.5">{getPrIcon(pr)}</div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-start gap-2 flex-wrap">
-                      <Link to={`${pullsPath}/${pr.number}`} state={{ fromList }} className="break-words text-sm font-medium text-foreground before:absolute before:inset-0 group-hover:text-accent">
-                        {pr.title}
-                      </Link>
-                      {getPrStateBadge(pr)}
-                      {pr.labels.map((label) => (
-                        <Badge
-                          key={label.id}
-                          variant="outline"
-                          className="text-xs h-4 px-1.5"
-                          style={{
-                            borderColor: `#${label.color}50`,
-                            backgroundColor: `#${label.color}15`,
-                            color: `#${label.color}`,
-                          }}
-                        >
-                          {label.name}
-                        </Badge>
-                      ))}
-                    </div>
-                    <div className="flex items-center gap-3 mt-1 flex-wrap">
-                      <span className="text-xs text-muted-foreground">
-                        #{pr.number} · {formatRelativeTime(pr.created_at)} · <UserLink login={pr.user.login} className="relative hover:text-accent hover:underline">{pr.user.login}</UserLink>
-                      </span>
-                      <div className="flex min-w-0 flex-wrap items-center gap-1 break-all text-xs text-muted-foreground">
-                        <GitBranch className="w-3 h-3" />
-                        <code className="text-xs font-mono">{pr.head.ref}</code>
-                        <span>→</span>
-                        <code className="text-xs font-mono">{pr.base.ref}</code>
-                      </div>
-                      {pr.assignees.length > 0 && (
-                        <div className="flex items-center gap-1">
-                          {pr.assignees.slice(0, 3).map((a) => (
-                            <Avatar key={a.id} className="w-4 h-4">
-                              <AvatarImage src={a.avatar_url} />
-                              <AvatarFallback className="text-xs">{a.login[0]}</AvatarFallback>
-                            </Avatar>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  {pr.comments > 0 && (
-                    <div className="flex items-center gap-1 text-xs text-muted-foreground shrink-0">
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      {pr.comments}
-                    </div>
-                  )}
+      <PageScrollArea className="space-y-4 lg:pb-1" role="region" aria-label={"Pull Requests"} tabIndex={0}>
+        {/* PR 列表 */}
+        <div className="bg-card border border-border rounded-lg overflow-hidden">
+          {loading && !snapshot ? (
+            <div className="divide-y divide-border">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="p-4">
+                  <Skeleton className="h-5 w-2/3 bg-muted mb-2" />
+                  <Skeleton className="h-4 w-1/2 bg-muted" />
                 </div>
-              </article>
-            ))}
+              ))}
+            </div>
+          ) : !snapshot && error ? (
+            <div className="space-y-3 p-4 text-center" role="alert">
+              <p className="break-words text-sm text-destructive">{error}</p>
+              <Button variant="outline" onClick={() => loadPulls(null)}>{i18n.t('重试')}</Button>
+            </div>
+          ) : pulls.length === 0 ? (
+            <div className="py-16 text-center">
+              <GitPullRequest className="w-12 h-12 text-muted-foreground mx-auto mb-3" />
+              <p className="text-foreground font-medium">{i18n.t('暂无 Pull Request')}</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-border">
+              {pulls.map((pr) => (
+                <article key={pr.id} className="group relative p-4 transition-colors hover:bg-secondary/50">
+                  <div className="flex items-start gap-3">
+                    <div className="mt-0.5">{getPrIcon(pr)}</div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start gap-2 flex-wrap">
+                        <Link to={`${pullsPath}/${pr.number}`} state={{ fromList }} className="break-words text-sm font-medium text-foreground before:absolute before:inset-0 group-hover:text-accent">
+                          {pr.title}
+                        </Link>
+                        {getPrStateBadge(pr)}
+                        {pr.labels.map((label) => (
+                          <Badge
+                            key={label.id}
+                            variant="outline"
+                            className="text-xs h-4 px-1.5"
+                            style={{
+                              borderColor: `#${label.color}50`,
+                              backgroundColor: `#${label.color}15`,
+                              color: `#${label.color}`,
+                            }}
+                          >
+                            {label.name}
+                          </Badge>
+                        ))}
+                      </div>
+                      <div className="flex items-center gap-3 mt-1 flex-wrap">
+                        <span className="text-xs text-muted-foreground">
+                          #{pr.number} · {formatRelativeTime(pr.created_at)} · <UserLink login={pr.user.login} className="relative hover:text-accent hover:underline">{pr.user.login}</UserLink>
+                        </span>
+                        <div className="flex min-w-0 flex-wrap items-center gap-1 break-all text-xs text-muted-foreground">
+                          <GitBranch className="w-3 h-3" />
+                          <code className="text-xs font-mono">{pr.head.ref}</code>
+                          <span>→</span>
+                          <code className="text-xs font-mono">{pr.base.ref}</code>
+                        </div>
+                        {pr.assignees.length > 0 && (
+                          <div className="flex items-center gap-1">
+                            {pr.assignees.slice(0, 3).map((a) => (
+                              <Avatar key={a.id} className="w-4 h-4">
+                                <AvatarImage src={a.avatar_url} />
+                                <AvatarFallback className="text-xs">{a.login[0]}</AvatarFallback>
+                              </Avatar>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {pr.comments > 0 && (
+                      <div className="flex items-center gap-1 text-xs text-muted-foreground shrink-0">
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        {pr.comments}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {snapshot?.hasNextPage && (
+          <div className="space-y-2 text-center">
+            {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
+            <Button
+              variant="outline"
+              className="border-border hover:bg-secondary"
+              onClick={() => loadPulls(snapshot)}
+              disabled={loading}
+            >
+              {loading ? i18n.t('加载中...') : error ? i18n.t('重试') : i18n.t('加载更多')}</Button>
           </div>
         )}
-      </div>
-
-      {snapshot?.hasNextPage && (
-        <div className="space-y-2 text-center">
-          {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
-          <Button
-            variant="outline"
-            className="border-border hover:bg-secondary"
-            onClick={() => loadPulls(snapshot)}
-            disabled={loading}
-          >
-            {loading ? i18n.t('加载中...') : error ? i18n.t('重试') : i18n.t('加载更多')}</Button>
-        </div>
-      )}
+      </PageScrollArea>
     </div>
   );
 }

@@ -21,6 +21,7 @@ import {
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import PageScrollArea from '@/components/layouts/PageScrollArea';
 import MarkdownRenderer from '@/components/common/MarkdownRenderer';
 import { UserLink } from '@/components/common/UserLink';
 import IssueAttachmentButton from '@/components/issues/IssueAttachmentButton';
@@ -56,6 +57,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import i18n from "@/i18n";
 import { pageCache } from '@/lib/page-cache';
+import { scrollRouteTo } from '@/lib/route-scroll';
 import { buildCommentQuote, buildIssueQuote } from '@/lib/quote';
 import { isRepoOwner } from '@/lib/repoPermissions';
 import {
@@ -83,11 +85,15 @@ const HIDE_REASONS: Array<{ value: HideCommentReason; label: string }> = [
   { value: 'DUPLICATE', label: '重复' },
 ];
 
-function IssueScrollButton({ pageRef }: { pageRef: RefObject<HTMLDivElement | null> }) {
+function IssueScrollButton({ pageRef, scrollRef }: {
+  pageRef: RefObject<HTMLDivElement>;
+  scrollRef: RefObject<HTMLDivElement>;
+}) {
   const [target, setTarget] = useState<'top' | 'bottom' | null>(null);
 
   useEffect(() => {
-    const scrollRoot = document.scrollingElement || document.documentElement;
+    const scrollRoot = scrollRef.current;
+    if (!scrollRoot) return;
     let frame: number | null = null;
     const updateTarget = () => {
       frame = null;
@@ -99,16 +105,17 @@ function IssueScrollButton({ pageRef }: { pageRef: RefObject<HTMLDivElement | nu
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule);
     if (pageRef.current) observer?.observe(pageRef.current);
-    window.addEventListener('scroll', schedule, { passive: true });
+    observer?.observe(scrollRoot);
+    scrollRoot.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
     updateTarget();
     return () => {
       observer?.disconnect();
-      window.removeEventListener('scroll', schedule);
+      scrollRoot.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [pageRef]);
+  }, [pageRef, scrollRef]);
 
   if (!target) return null;
   const label = target === 'top' ? i18n.t('回到顶部') : i18n.t('滚动到底部');
@@ -116,15 +123,15 @@ function IssueScrollButton({ pageRef }: { pageRef: RefObject<HTMLDivElement | nu
     <Button
       type="button"
       size="icon"
-      className="pointer-events-auto absolute bottom-full right-4 mb-3 rounded-full text-xs font-semibold focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:right-6"
+      className="pointer-events-auto absolute bottom-full right-0 mb-4 rounded-full text-xs font-semibold focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       aria-label={label}
       title={label}
       onClick={() => {
-        const scrollRoot = document.scrollingElement || document.documentElement;
-        window.scrollTo({
-          top: target === 'top' ? 0 : scrollRoot.scrollHeight - scrollRoot.clientHeight,
-          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-        });
+        const scrollRoot = scrollRef.current;
+        if (!scrollRoot) return;
+        const top = target === 'top' ? 0 : scrollRoot.scrollHeight - scrollRoot.clientHeight;
+        const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+        scrollRouteTo(top, behavior, scrollRoot);
       }}
     >
       {target === 'top' ? 'top' : 'bot'}
@@ -137,10 +144,8 @@ export default function IssueDetailPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const canManage = isRepoOwner(owner, user?.login);
-  // APK 内底部导航由原生提供，Web 端由 MobileBottomNav（4rem）提供
-  const hasBridge = typeof window !== 'undefined' && !!(window as unknown as { AndroidBridge?: unknown }).AndroidBridge;
-  const bottomOffset = hasBridge ? 'env(safe-area-inset-bottom)' : 'calc(4rem + env(safe-area-inset-bottom))';
   const pageRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [issue, setIssue] = useState<GitHubIssue | null>(null);
   const [comments, setComments] = useState<GitHubComment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -382,7 +387,7 @@ export default function IssueDetailPage() {
       block: buildQuote(comment),
       label: `@${comment.user.login} 的评论`,
     });
-    // 评论框是悬浮固定在底部的，不需要滚动；等 React 提交后立即聚焦（双保险）
+    // 评论框独立于讨论区，等引用预览渲染后再聚焦。
     requestAnimationFrame(focusComposer);
     window.setTimeout(focusComposer, 60);
   };
@@ -538,230 +543,227 @@ export default function IssueDetailPage() {
   }
 
   return (
-    <div ref={pageRef} className="p-4 md:p-6 space-y-4 max-w-4xl mx-auto">
-      {/* 面包屑 */}
-      <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
-        <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate('/repos')}>{i18n.t('仓库')}</button>
-        <ChevronRight className="w-3 h-3" />
-        <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate(`/repos/${owner}/${repo}`)}>{owner}/{repo}</button>
-        <ChevronRight className="w-3 h-3" />
-        <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate(`/repos/${owner}/${repo}/issues`)}>Issues</button>
-        <ChevronRight className="w-3 h-3" />
-        <span className="text-foreground">#{issue.number}</span>
-      </div>
+    <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
+      <PageScrollArea viewport ref={scrollRef} role="region" aria-label={i18n.t('Issue 详情')} tabIndex={0}>
+        <div ref={pageRef} className="mx-auto w-full max-w-4xl space-y-4 p-4 md:p-6">
+          {/* 面包屑 */}
+          <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
+            <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate('/repos')}>{i18n.t('仓库')}</button>
+            <ChevronRight className="w-3 h-3" />
+            <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate(`/repos/${owner}/${repo}`)}>{owner}/{repo}</button>
+            <ChevronRight className="w-3 h-3" />
+            <button type="button" className="hover:text-accent transition-colors" onClick={() => navigate(`/repos/${owner}/${repo}/issues`)}>Issues</button>
+            <ChevronRight className="w-3 h-3" />
+            <span className="text-foreground">#{issue.number}</span>
+          </div>
 
-      {/* Issue 标题 */}
-      <div className="space-y-2">
-        <div className="flex items-start gap-3">
-          <div className={`mt-0.5 shrink-0 ${issue.state === 'open' ? 'text-primary' : 'text-muted-foreground'}`}>
-            {issue.state === 'open' ? <AlertCircle className="w-5 h-5" /> : <CheckCircle2 className="w-5 h-5" />}
-          </div>
-          <div className="flex-1 min-w-0 space-y-1.5">
-            <h1 className="text-lg md:text-2xl font-bold text-foreground leading-snug break-words">
-              {issue.title}
-              <span className="text-muted-foreground font-normal ml-1.5 text-base">#{issue.number}</span>
-            </h1>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Badge variant="outline" className={`text-xs ${issue.state === 'open' ? 'border-primary text-primary' : 'border-muted-foreground text-muted-foreground'}`}>
-                {issue.state === 'open' ? i18n.t('开放') : i18n.t('已关闭')}
-              </Badge>
-              <span className="text-xs sm:text-sm text-muted-foreground">
-                {issue.user.login} {i18n.t('于')}{formatRelativeTime(issue.created_at)} {i18n.t('创建 ·')}{issue.comments} {i18n.t('条评论')}
-              </span>
-            </div>
-            {canManage && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={openEditIssue}>
-                <Edit2 className="w-3 h-3 mr-1" />{i18n.t('编辑')}
-              </Button>
-              <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={openManageIssue}>
-                <Tag className="w-3 h-3 mr-1" />{i18n.t('管理')}
-              </Button>
-              <Button variant="outline" size="sm" className={`h-7 text-xs border-border ${issue.state === 'open' ? 'text-foreground hover:bg-secondary' : 'text-primary hover:bg-secondary'}`} onClick={handleToggleState} disabled={toggling}>
-                {issue.state === 'open' ? (<><X className="w-3 h-3 mr-1" />{i18n.t('关闭')}</>) : (<><Check className="w-3 h-3 mr-1" />{i18n.t('重新打开')}</>)}
-              </Button>
-            </div>
-            )}
-          </div>
-        </div>
-        {/* 标签 */}
-        {issue.labels.length > 0 && (
-          <div className="flex items-center gap-2 flex-wrap ml-8">
-            <Tag className="w-3.5 h-3.5 text-muted-foreground" />
-            {issue.labels.map((label) => (
-              <Badge
-                key={label.id}
-                variant="outline"
-                className="text-xs h-5 px-2"
-                style={{
-                  borderColor: `#${label.color}50`,
-                  backgroundColor: `#${label.color}15`,
-                  color: `#${label.color}`,
-                }}
-              >
-                {label.name}
-              </Badge>
-            ))}
-          </div>
-        )}
-        {(issue.assignees.length > 0 || issue.milestone) && (
-          <div className="flex items-center gap-3 flex-wrap ml-8 text-xs text-muted-foreground">
-            {issue.assignees.length > 0 && (
-              <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{issue.assignees.map(a => a.login).join(', ')}</span>
-            )}
-            {issue.milestone && (
-              <span className="flex items-center gap-1"><Flag className="w-3.5 h-3.5" />{issue.milestone.title}</span>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Issue 正文 */}
-      <div className="bg-card border border-border rounded-lg overflow-hidden">
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-secondary/30">
-          <UserLink login={issue.user.login} className="flex items-center gap-2">
-            <Avatar className="w-6 h-6">
-              <AvatarImage src={issue.user.avatar_url} />
-              <AvatarFallback className="bg-secondary text-xs">{issue.user.login[0]}</AvatarFallback>
-            </Avatar>
-            <span className="text-sm font-medium text-foreground hover:text-accent">{issue.user.login}</span>
-          </UserLink>
-          <span className="text-xs text-muted-foreground">{formatRelativeTime(issue.created_at)}</span>
-          <Badge variant="outline" className="ml-auto text-xs border-border text-muted-foreground">{i18n.t('作者')}</Badge>
-        </div>
-        <div className="p-4">
-          {issue.body ? (
-            <MarkdownRenderer content={issue.body} repoContext={owner && repo ? { owner, repo } : undefined} inlineIssueVideos />
-          ) : (
-            <p className="text-muted-foreground text-sm italic">{i18n.t('无描述')}</p>
-          )}
-        </div>
-        {/* issue 正文操作栏：正文本身也要能引用，这是逐条回应需求原文的常用入口 */}
-        <div className="flex items-center gap-1 flex-wrap px-2 py-1.5 border-t border-border bg-secondary/20">
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={handleQuoteIssueBody}>
-            <Quote className="w-3.5 h-3.5 mr-1" />{i18n.t('引用回复')}
-          </Button>
-          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={handleQuoteToNewIssueBody}>
-            <MessageSquarePlus className="w-3.5 h-3.5 mr-1" />{i18n.t('引用到新议题')}
-          </Button>
-        </div>
-      </div>
-
-      {/* 评论列表 */}
-      {comments.map((comment) => (
-        <div
-          key={comment.id}
-          id={`issuecomment-${comment.id}`}
-          className="bg-card border border-border rounded-lg overflow-hidden scroll-mt-[calc(var(--layout-header-height,3.5rem)+1.5rem)] transition-shadow"
-        >
-          <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-secondary/30">
-            <UserLink login={comment.user.login} className="flex items-center gap-2">
-              <Avatar className="w-6 h-6">
-                <AvatarImage src={comment.user.avatar_url} />
-                <AvatarFallback className="bg-secondary text-xs">{comment.user.login[0]}</AvatarFallback>
-              </Avatar>
-              <span className="text-sm font-medium text-foreground hover:text-accent">{comment.user.login}</span>
-            </UserLink>
-            <span className="text-xs text-muted-foreground">{formatRelativeTime(comment.created_at)}</span>
-            <div className="ml-auto flex items-center gap-1">
-              {user?.login === comment.user.login && (
-                <Badge variant="outline" className="text-xs border-border text-muted-foreground">{i18n.t('你')}</Badge>
-              )}
-              {hiddenComments.has(comment.id) && (
-                <Badge variant="outline" className="text-xs border-border text-muted-foreground">{i18n.t('已隐藏')}</Badge>
-              )}
-            </div>
-          </div>
-          <div className="p-4">
-            {editingCommentId === comment.id ? (
-              <div className="space-y-2">
-                <Textarea
-                  value={editingCommentBody}
-                  onChange={(e) => setEditingCommentBody(e.target.value)}
-                  className="bg-secondary border-border text-foreground resize-none font-mono text-sm min-h-24"
-                  rows={4}
-                />
-                <div className="flex justify-end gap-2">
-                  <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { setEditingCommentId(null); setEditingCommentBody(''); }}>
-                    {i18n.t('取消')}
+          {/* Issue 标题 */}
+          <div className="space-y-2">
+            <div className="flex items-start gap-3">
+              <div className={`mt-0.5 shrink-0 ${issue.state === 'open' ? 'text-primary' : 'text-muted-foreground'}`}>
+                {issue.state === 'open' ? <AlertCircle className="w-5 h-5" /> : <CheckCircle2 className="w-5 h-5" />}
+              </div>
+              <div className="flex-1 min-w-0 space-y-1.5">
+                <h1 className="text-lg md:text-2xl font-bold text-foreground leading-snug break-words">
+                  {issue.title}
+                  <span className="text-muted-foreground font-normal ml-1.5 text-base">#{issue.number}</span>
+                </h1>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Badge variant="outline" className={`text-xs ${issue.state === 'open' ? 'border-primary text-primary' : 'border-muted-foreground text-muted-foreground'}`}>
+                    {issue.state === 'open' ? i18n.t('开放') : i18n.t('已关闭')}
+                  </Badge>
+                  <span className="text-xs sm:text-sm text-muted-foreground">
+                    {issue.user.login} {i18n.t('于')}{formatRelativeTime(issue.created_at)} {i18n.t('创建 ·')}{issue.comments} {i18n.t('条评论')}
+                  </span>
+                </div>
+                {canManage && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={openEditIssue}>
+                    <Edit2 className="w-3 h-3 mr-1" />{i18n.t('编辑')}
                   </Button>
-                  <Button size="sm" className="h-7 text-xs bg-primary text-primary-foreground" disabled={!editingCommentBody.trim()} onClick={() => saveEditedComment(comment.id)}>
-                    <Save className="w-3 h-3 mr-1" />{i18n.t('保存')}
+                  <Button variant="ghost" size="sm" className="h-7 text-xs text-muted-foreground" onClick={openManageIssue}>
+                    <Tag className="w-3 h-3 mr-1" />{i18n.t('管理')}
+                  </Button>
+                  <Button variant="outline" size="sm" className={`h-7 text-xs border-border ${issue.state === 'open' ? 'text-foreground hover:bg-secondary' : 'text-primary hover:bg-secondary'}`} onClick={handleToggleState} disabled={toggling}>
+                    {issue.state === 'open' ? (<><X className="w-3 h-3 mr-1" />{i18n.t('关闭')}</>) : (<><Check className="w-3 h-3 mr-1" />{i18n.t('重新打开')}</>)}
                   </Button>
                 </div>
+                )}
               </div>
-            ) : hiddenComments.has(comment.id) ? (
-              <p className="text-xs text-muted-foreground italic">{i18n.t('这条评论已被隐藏')}</p>
-            ) : (
-              <MarkdownRenderer content={comment.body} repoContext={owner && repo ? { owner, repo } : undefined}
-                inlineIssueVideos onAnchor={handleAnchor} onAnchorClick={handleAnchorClick} />
+            </div>
+            {/* 标签 */}
+            {issue.labels.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap ml-8">
+                <Tag className="w-3.5 h-3.5 text-muted-foreground" />
+                {issue.labels.map((label) => (
+                  <Badge
+                    key={label.id}
+                    variant="outline"
+                    className="text-xs h-5 px-2"
+                    style={{
+                      borderColor: `#${label.color}50`,
+                      backgroundColor: `#${label.color}15`,
+                      color: `#${label.color}`,
+                    }}
+                  >
+                    {label.name}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            {(issue.assignees.length > 0 || issue.milestone) && (
+              <div className="flex items-center gap-3 flex-wrap ml-8 text-xs text-muted-foreground">
+                {issue.assignees.length > 0 && (
+                  <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" />{issue.assignees.map(a => a.login).join(', ')}</span>
+                )}
+                {issue.milestone && (
+                  <span className="flex items-center gap-1"><Flag className="w-3.5 h-3.5" />{issue.milestone.title}</span>
+                )}
+              </div>
             )}
           </div>
-          {editingCommentId !== comment.id && (
+
+          {/* Issue 正文 */}
+          <div className="bg-card border border-border rounded-lg overflow-hidden">
+            <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-secondary/30">
+              <UserLink login={issue.user.login} className="flex items-center gap-2">
+                <Avatar className="w-6 h-6">
+                  <AvatarImage src={issue.user.avatar_url} />
+                  <AvatarFallback className="bg-secondary text-xs">{issue.user.login[0]}</AvatarFallback>
+                </Avatar>
+                <span className="text-sm font-medium text-foreground hover:text-accent">{issue.user.login}</span>
+              </UserLink>
+              <span className="text-xs text-muted-foreground">{formatRelativeTime(issue.created_at)}</span>
+              <Badge variant="outline" className="ml-auto text-xs border-border text-muted-foreground">{i18n.t('作者')}</Badge>
+            </div>
+            <div className="p-4">
+              {issue.body ? (
+                <MarkdownRenderer content={issue.body} repoContext={owner && repo ? { owner, repo } : undefined} inlineIssueVideos />
+              ) : (
+                <p className="text-muted-foreground text-sm italic">{i18n.t('无描述')}</p>
+              )}
+            </div>
+            {/* issue 正文操作栏：正文本身也要能引用，这是逐条回应需求原文的常用入口 */}
             <div className="flex items-center gap-1 flex-wrap px-2 py-1.5 border-t border-border bg-secondary/20">
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => handleQuoteReply(comment)}>
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={handleQuoteIssueBody}>
                 <Quote className="w-3.5 h-3.5 mr-1" />{i18n.t('引用回复')}
               </Button>
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => handleQuoteToNewIssue(comment)}>
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={handleQuoteToNewIssueBody}>
                 <MessageSquarePlus className="w-3.5 h-3.5 mr-1" />{i18n.t('引用到新议题')}
               </Button>
-              {user?.login === comment.user.login && (
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => startEditComment(comment)}>
-                  <Edit2 className="w-3.5 h-3.5 mr-1" />{i18n.t('编辑')}
-                </Button>
-              )}
-              {(user?.login === comment.user.login || canManage) && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
-                      <EyeOff className="w-3.5 h-3.5 mr-1" />{i18n.t('隐藏')}
+            </div>
+          </div>
+
+          {/* 评论列表 */}
+          {comments.map((comment) => (
+            <div
+              key={comment.id}
+              id={`issuecomment-${comment.id}`}
+              className="bg-card border border-border rounded-lg overflow-hidden scroll-mt-4 transition-shadow"
+            >
+              <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-secondary/30">
+                <UserLink login={comment.user.login} className="flex items-center gap-2">
+                  <Avatar className="w-6 h-6">
+                    <AvatarImage src={comment.user.avatar_url} />
+                    <AvatarFallback className="bg-secondary text-xs">{comment.user.login[0]}</AvatarFallback>
+                  </Avatar>
+                  <span className="text-sm font-medium text-foreground hover:text-accent">{comment.user.login}</span>
+                </UserLink>
+                <span className="text-xs text-muted-foreground">{formatRelativeTime(comment.created_at)}</span>
+                <div className="ml-auto flex items-center gap-1">
+                  {user?.login === comment.user.login && (
+                    <Badge variant="outline" className="text-xs border-border text-muted-foreground">{i18n.t('你')}</Badge>
+                  )}
+                  {hiddenComments.has(comment.id) && (
+                    <Badge variant="outline" className="text-xs border-border text-muted-foreground">{i18n.t('已隐藏')}</Badge>
+                  )}
+                </div>
+              </div>
+              <div className="p-4">
+                {editingCommentId === comment.id ? (
+                  <div className="space-y-2">
+                    <Textarea
+                      value={editingCommentBody}
+                      onChange={(e) => setEditingCommentBody(e.target.value)}
+                      className="bg-secondary border-border text-foreground resize-none font-mono text-sm min-h-24"
+                      rows={4}
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => { setEditingCommentId(null); setEditingCommentBody(''); }}>
+                        {i18n.t('取消')}
+                      </Button>
+                      <Button size="sm" className="h-7 text-xs bg-primary text-primary-foreground" disabled={!editingCommentBody.trim()} onClick={() => saveEditedComment(comment.id)}>
+                        <Save className="w-3 h-3 mr-1" />{i18n.t('保存')}
+                      </Button>
+                    </div>
+                  </div>
+                ) : hiddenComments.has(comment.id) ? (
+                  <p className="text-xs text-muted-foreground italic">{i18n.t('这条评论已被隐藏')}</p>
+                ) : (
+                  <MarkdownRenderer content={comment.body} repoContext={owner && repo ? { owner, repo } : undefined}
+                    inlineIssueVideos onAnchor={handleAnchor} onAnchorClick={handleAnchorClick} />
+                )}
+              </div>
+              {editingCommentId !== comment.id && (
+                <div className="flex items-center gap-1 flex-wrap px-2 py-1.5 border-t border-border bg-secondary/20">
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => handleQuoteReply(comment)}>
+                    <Quote className="w-3.5 h-3.5 mr-1" />{i18n.t('引用回复')}
+                  </Button>
+                  <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => handleQuoteToNewIssue(comment)}>
+                    <MessageSquarePlus className="w-3.5 h-3.5 mr-1" />{i18n.t('引用到新议题')}
+                  </Button>
+                  {user?.login === comment.user.login && (
+                    <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => startEditComment(comment)}>
+                      <Edit2 className="w-3.5 h-3.5 mr-1" />{i18n.t('编辑')}
                     </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="bg-popover border-border">
-                    <DropdownMenuLabel className="text-[11px] text-muted-foreground">{i18n.t('选择隐藏原因')}</DropdownMenuLabel>
-                    <DropdownMenuSeparator className="bg-border" />
-                    {HIDE_REASONS.map((reason) => (
-                      <DropdownMenuItem key={reason.value} className="text-xs cursor-pointer" onClick={() => void handleHide(comment, reason.value)}>
-                        {i18n.t(reason.label)}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                  )}
+                  {(user?.login === comment.user.login || canManage) && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
+                          <EyeOff className="w-3.5 h-3.5 mr-1" />{i18n.t('隐藏')}
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="bg-popover border-border">
+                        <DropdownMenuLabel className="text-[11px] text-muted-foreground">{i18n.t('选择隐藏原因')}</DropdownMenuLabel>
+                        <DropdownMenuSeparator className="bg-border" />
+                        {HIDE_REASONS.map((reason) => (
+                          <DropdownMenuItem key={reason.value} className="text-xs cursor-pointer" onClick={() => void handleHide(comment, reason.value)}>
+                            {i18n.t(reason.label)}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                  {(user?.login === comment.user.login || canManage) && (
+                    <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive" onClick={() => void removeComment(comment.id)}>
+                      <Trash2 className="w-3.5 h-3.5 mr-1" />{i18n.t('删除')}
+                    </Button>
+                  )}
+                </div>
               )}
-              {(user?.login === comment.user.login || canManage) && (
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive" onClick={() => void removeComment(comment.id)}>
-                  <Trash2 className="w-3.5 h-3.5 mr-1" />{i18n.t('删除')}
-                </Button>
-              )}
+            </div>
+          ))}
+          {hasMoreComments && (
+            <div className="text-center">
+              <Button variant="outline" className="border-border hover:bg-secondary" onClick={handleLoadMoreComments} disabled={loadingMoreComments}>
+                {loadingMoreComments ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : null}
+                {loadingMoreComments ? i18n.t('加载中...') : i18n.t('加载更多评论')}
+              </Button>
             </div>
           )}
         </div>
-      ))}
-      {hasMoreComments && (
-        <div className="text-center">
-          <Button variant="outline" className="border-border hover:bg-secondary" onClick={handleLoadMoreComments} disabled={loadingMoreComments}>
-            {loadingMoreComments ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : null}
-            {loadingMoreComments ? i18n.t('加载中...') : i18n.t('加载更多评论')}
-          </Button>
-        </div>
-      )}
+      </PageScrollArea>
 
-      {/* 添加评论 —— 固定悬浮在底部 */}
-      {!user && (
-        <div className="pointer-events-none fixed inset-x-0 z-30" style={{ bottom: bottomOffset }}>
-          <IssueScrollButton pageRef={pageRef} />
-        </div>
-      )}
-      {user && (
-        <>
-          {/* 占位，避免固定栏遮挡最后一条评论 */}
-          <div className="h-36" aria-hidden="true" />
-          <div
-            className="fixed inset-x-0 z-30 px-4 md:px-6 pt-2 pb-2 bg-background/95 backdrop-blur-md border-t border-border"
-            style={{ bottom: bottomOffset }}
-          >
-            <IssueScrollButton pageRef={pageRef} />
-            <div className="rounded-xl border border-border bg-card shadow-lg overflow-hidden max-w-4xl mx-auto">
+      <div
+        className={user
+          ? 'relative z-10 shrink-0 border-t border-border bg-background px-4 py-2 md:px-6'
+          : 'pointer-events-none relative z-10'}
+      >
+        <div className="relative mx-auto w-full max-w-[53rem]">
+          <IssueScrollButton pageRef={pageRef} scrollRef={scrollRef} />
+          {user && (
+            <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
               {/* 引用预览条：引用块独立于正文存储，所以可以单独移除，不必手动删 Markdown */}
               {pendingQuote && (
                 <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border bg-secondary/40">
@@ -786,6 +788,7 @@ export default function IssueDetailPage() {
                 onChange={(e) => setNewComment(e.target.value)}
                 onKeyDown={handleCommentKeyDown}
                 placeholder={i18n.t('撰写评论（支持 Markdown）...')}
+                aria-label={i18n.t('撰写评论（支持 Markdown）...')}
                 className="border-0 rounded-none bg-transparent text-foreground placeholder:text-muted-foreground resize-none font-mono text-sm min-h-16 focus-visible:ring-0 focus-visible:ring-offset-0"
                 rows={2}
               />
@@ -817,9 +820,9 @@ export default function IssueDetailPage() {
                 </div>
               </div>
             </div>
-          </div>
-        </>
-      )}
+          )}
+        </div>
+      </div>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent aria-describedby={undefined} className="max-w-[calc(100%-2rem)] md:max-w-2xl bg-card border-border max-h-[85vh] overflow-y-auto">

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import RepoOwnerGate from './components/repo/RepoOwnerGate';
 import i18n from '@/i18n';
+import type { MainLayoutMode } from '@/components/layouts/MainLayout';
 
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
@@ -58,6 +59,7 @@ export interface RouteConfig {
   visible?: boolean;
   /** Page chooses its own layout, including an editor that fills the viewport. */
   ownLayout?: boolean;
+  layoutMode?: MainLayoutMode;
   /** Accessible without login. Routes without this flag require authentication. Has no effect when RouteGuard is not in use. */
   public?: boolean;
 }
@@ -89,7 +91,7 @@ export const routes: RouteConfig[] = [
   { nameKey: '登录', path: '/login', element: page(<LoginPage />), public: true },
   // 受保护路由
   { nameKey: '首页', path: '/', element: page(<DashboardPage />) },
-  { nameKey: '仓库列表', path: '/repos', element: page(<ReposPage />) },
+  { nameKey: '仓库列表', path: '/repos', element: page(<ReposPage />), layoutMode: 'desktop-panes' },
   { nameKey: '新建仓库', path: '/repos/new', element: page(<NewRepoPage />), visible: false },
   { nameKey: '仓库详情', path: '/repos/:owner/:repo', element: page(<RepoDetailPage />) },
   {
@@ -98,13 +100,13 @@ export const routes: RouteConfig[] = [
     element: page(<AppStoreRepoDetailPage />),
     visible: false,
   },
-  { nameKey: 'Issues', path: '/repos/:owner/:repo/issues', element: page(<IssuesPage />) },
+  { nameKey: 'Issues', path: '/repos/:owner/:repo/issues', element: page(<IssuesPage />), layoutMode: 'desktop-panes' },
   { nameKey: '新建 Issue', path: '/repos/:owner/:repo/issues/new', element: page(<NewIssuePage />), visible: false },
-  { nameKey: 'Issue 详情', path: '/repos/:owner/:repo/issues/:number', element: page(<IssueDetailPage />) },
-  { nameKey: 'Pull Requests', path: '/repos/:owner/:repo/pulls', element: page(<PullsPage />) },
+  { nameKey: 'Issue 详情', path: '/repos/:owner/:repo/issues/:number', element: page(<IssueDetailPage />), layoutMode: 'viewport-panes' },
+  { nameKey: 'Pull Requests', path: '/repos/:owner/:repo/pulls', element: page(<PullsPage />), layoutMode: 'desktop-panes' },
   { nameKey: '新建 PR', path: '/repos/:owner/:repo/pulls/new', element: page(<NewPullPage />), visible: false },
-  { nameKey: 'PR 详情', path: '/repos/:owner/:repo/pulls/:number', element: page(<PullDetailPage />) },
-  { nameKey: 'PR Diff', path: '/repos/:owner/:repo/pulls/:number/diff', element: page(<PrDiffPage />) },
+  { nameKey: 'PR 详情', path: '/repos/:owner/:repo/pulls/:number', element: page(<PullDetailPage />), layoutMode: 'viewport-panes' },
+  { nameKey: 'PR Diff', path: '/repos/:owner/:repo/pulls/:number/diff', element: page(<PrDiffPage />), layoutMode: 'desktop-panes' },
   { nameKey: '代码浏览', path: '/repos/:owner/:repo/code/*', element: page(<CodeBrowserPage />), ownLayout: true },
   { nameKey: '代码浏览根', path: '/repos/:owner/:repo/code', element: page(<CodeBrowserPage />), ownLayout: true },
   { nameKey: '提交历史', path: '/repos/:owner/:repo/commits', element: page(<CommitsPage />) },
@@ -112,23 +114,23 @@ export const routes: RouteConfig[] = [
   { nameKey: '分支管理', path: '/repos/:owner/:repo/branches', element: page(<BranchesPage />) },
   { nameKey: '协作者', path: '/repos/:owner/:repo/collaborators', element: page(<RepoOwnerGate><CollaboratorsPage /></RepoOwnerGate>) },
   // 新增仓库子功能
-  { nameKey: 'Actions', path: '/repos/:owner/:repo/actions', element: page(<ActionsPage />) },
-  { nameKey: 'Actions 运行详情', path: '/repos/:owner/:repo/actions/runs/:runId', element: page(<ActionsPage />) },
+  { nameKey: 'Actions', path: '/repos/:owner/:repo/actions', element: page(<ActionsPage />), layoutMode: 'desktop-panes' },
+  { nameKey: 'Actions 运行详情', path: '/repos/:owner/:repo/actions/runs/:runId', element: page(<ActionsPage />), layoutMode: 'desktop-panes' },
   { nameKey: 'Actions 密钥与变量', path: '/repos/:owner/:repo/actions/secrets', element: page(<RepoOwnerGate><ActionsSecretsPage /></RepoOwnerGate>) },
   { nameKey: 'Packages', path: '/repos/:owner/:repo/packages', element: page(<PackagesPage />) },
   { nameKey: 'Projects', path: '/repos/:owner/:repo/projects', element: page(<ProjectsPage />) },
   { nameKey: 'Discussions', path: '/repos/:owner/:repo/discussions', element: page(<DiscussionsPage />) },
   { nameKey: 'Wiki', path: '/repos/:owner/:repo/wiki', element: page(<WikiPage />) },
   // 全局功能
-  { nameKey: '通知', path: '/notifications', element: page(<NotificationsPage />) },
-  { nameKey: '搜索', path: '/search', element: page(<SearchPage />) },
+  { nameKey: '通知', path: '/notifications', element: page(<NotificationsPage />), layoutMode: 'desktop-panes' },
+  { nameKey: '搜索', path: '/search', element: page(<SearchPage />), layoutMode: 'desktop-panes' },
   { nameKey: '活动', path: '/activity', element: page(<ActivityPage />) },
   { nameKey: '活动详情', path: '/activity/:eventId', element: page(<ActivityDetailPage />) },
   { nameKey: 'Gists', path: '/gists', element: page(<GistsPage />) },
   { nameKey: 'Gist 详情', path: '/gists/:gistId', element: page(<GistDetailPage />) },
   { nameKey: '关注列表', path: '/follow-list/:type', element: page(<FollowListPage />) },
   { nameKey: '用户主页', path: '/users/:username', element: page(<UserProfilePage />) },
-  { nameKey: '我的收藏', path: '/starred', element: page(<StarredPage />) },
+  { nameKey: '我的收藏', path: '/starred', element: page(<StarredPage />), layoutMode: 'desktop-panes' },
   { nameKey: 'Packages', path: '/packages', element: page(<PackagesPage />) },
   { nameKey: '账号管理', path: '/accounts', element: page(<AccountsPage />) },
   { nameKey: '数据导出', path: '/export', element: page(<ExportPage />) },

@@ -205,7 +205,7 @@ export default function AppStoreRepoDetailPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen" style={{ backgroundColor: C.pageBg }}>
+      <div className="min-h-screen lg:min-h-full" style={{ backgroundColor: C.pageBg }}>
         <div className="mx-auto px-3 pt-3" style={{ maxWidth: 720 }}>
           <Skeleton className="h-[51px] w-full rounded-none" />
           <div className="mt-3 space-y-2.5">
@@ -221,7 +221,7 @@ export default function AppStoreRepoDetailPage() {
   if (error || !repo) {
     return (
       <div
-        className="min-h-screen flex items-center justify-center px-6"
+        className="min-h-screen flex items-center lg:min-h-full justify-center px-6"
         style={{ backgroundColor: C.pageBg }}
       >
         <div className="text-center space-y-4">
@@ -254,10 +254,10 @@ export default function AppStoreRepoDetailPage() {
   }
 
   return (
-    <div className="min-h-screen pb-24" style={{ backgroundColor: C.pageBg }}>
+    <div className="min-h-screen pb-24 lg:min-h-full lg:pb-6" style={{ backgroundColor: C.pageBg }}>
       {/* 顶部导航条：51px、padding 12px 16px、白底，标题 fs17/fw600 */}
       <header
-        className="sticky top-0 z-20 flex items-center"
+        className="sticky top-[var(--layout-header-height)] z-20 flex items-center lg:top-0"
         style={{
           height: 51,
           padding: '12px 16px',

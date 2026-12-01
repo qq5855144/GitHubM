@@ -1,5 +1,7 @@
 // 全局搜索页
 
+import { scrollRouteTo } from '@/lib/route-scroll';
+import PageScrollArea from '@/components/layouts/PageScrollArea';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -483,7 +485,7 @@ export default function SearchPage() {
       setCurrentPage(page);
       // 同步 URL 参数，方便返回时恢复
       setSearchParams({ q: searchQuery, type, page: String(page), sort: effectiveSort }, { replace: true });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollRouteTo(0, 'smooth');
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
       toast.error(message ? `${i18n.t('搜索失败')}：${message}` : i18n.t('搜索失败'));
@@ -638,314 +640,317 @@ export default function SearchPage() {
     );
   };
   return (
-    <div className="p-4 md:p-6 space-y-4 max-w-4xl mx-auto">
-      {/* 搜索框（原顶部「全局搜索」标题行已移除，腾出一整行） */}
-      <div className="flex items-center gap-2">
-        <div className="relative flex-1 min-w-0">
-          {sortOptions.length > 1
-            ? renderSortMenu()
-            : <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />}
-          <Input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onFocus={() => setShowHistory(true)}
-            placeholder={searchType === 'code'
-              ? i18n.t('搜索代码，可用 repo:owner/name 限定仓库')
-              : i18n.t('搜索 GitHub…')}
-            className="search-input pl-10 pr-11 h-10 rounded-lg text-foreground placeholder:text-muted-foreground text-base"
-          />
-          {/* 回车搜索：置于输入框内部，不再使用外置搜索按钮 */}
-          <button
-            type="button"
-            aria-label={i18n.t('搜索')}
-            onClick={() => handleSearch(query, searchType, 1, sortOption, true)}
-            disabled={loading || !query.trim()}
-            className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-secondary transition-colors disabled:opacity-40 disabled:pointer-events-none"
-          >
-            <CornerDownLeft className="w-4 h-4" />
-          </button>
-          {/* 搜索历史下拉 */}
-          {showHistory && history.length > 0 && (
-            <div
-              ref={historyRef}
-              className="absolute top-full left-0 right-0 mt-1 bg-popover border border-border rounded-lg shadow-lg z-50 overflow-hidden"
+    <div className="desktop-page max-w-4xl">
+      <div className="relative z-10 shrink-0 space-y-4">
+        {/* 搜索框（原顶部「全局搜索」标题行已移除，腾出一整行） */}
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
+            {sortOptions.length > 1
+              ? renderSortMenu()
+              : <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />}
+            <Input
+              ref={inputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onFocus={() => setShowHistory(true)}
+              placeholder={searchType === 'code'
+                ? i18n.t('搜索代码，可用 repo:owner/name 限定仓库')
+                : i18n.t('搜索 GitHub…')}
+              className="search-input pl-10 pr-11 h-10 rounded-lg text-foreground placeholder:text-muted-foreground text-base"
+            />
+            {/* 回车搜索：置于输入框内部，不再使用外置搜索按钮 */}
+            <button
+              type="button"
+              aria-label={i18n.t('搜索')}
+              onClick={() => handleSearch(query, searchType, 1, sortOption, true)}
+              disabled={loading || !query.trim()}
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-primary hover:bg-secondary transition-colors disabled:opacity-40 disabled:pointer-events-none"
             >
-              <div className="flex items-center justify-between px-3 py-2 border-b border-border">
-                <span className="text-xs text-muted-foreground font-medium flex items-center gap-1.5">
-                  <Clock className="w-3 h-3" />{i18n.t('搜索历史')}</span>
-                <button
-                  type="button"
-                  onClick={handleClearHistory}
-                  className="text-xs text-muted-foreground hover:text-destructive transition-colors"
-                >
-                  {i18n.t('清除全部')}</button>
-              </div>
-              <div className="max-h-48 overflow-y-auto">
-                {history.map((item, idx) => (
+              <CornerDownLeft className="w-4 h-4" />
+            </button>
+            {/* 搜索历史下拉 */}
+            {showHistory && history.length > 0 && (
+              <div
+                ref={historyRef}
+                className="absolute top-full left-0 right-0 mt-1 bg-popover border border-border rounded-lg shadow-lg z-50 overflow-hidden"
+              >
+                <div className="flex items-center justify-between px-3 py-2 border-b border-border">
+                  <span className="text-xs text-muted-foreground font-medium flex items-center gap-1.5">
+                    <Clock className="w-3 h-3" />{i18n.t('搜索历史')}</span>
                   <button
-                    key={idx}
                     type="button"
-                    className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-secondary/60 transition-colors text-left"
-                    onMouseDown={(e) => {
-                      // 防止 blur 先触发隐藏历史
-                      e.preventDefault();
-                      setQuery(item);
-                      handleSearch(item, searchType, 1, sortOption, true);
-                    }}
+                    onClick={handleClearHistory}
+                    className="text-xs text-muted-foreground hover:text-destructive transition-colors"
                   >
-                    <Clock className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                    <span className="flex-1 truncate">{item}</span>
-                    <X
-                      className="w-3.5 h-3.5 text-muted-foreground hover:text-foreground shrink-0"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const next = history.filter((_, i) => i !== idx);
-                        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
-                        setHistory(next);
+                    {i18n.t('清除全部')}</button>
+                </div>
+                <div className="max-h-48 overflow-y-auto">
+                  {history.map((item, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-sm text-foreground hover:bg-secondary/60 transition-colors text-left"
+                      onMouseDown={(e) => {
+                        // 防止 blur 先触发隐藏历史
+                        e.preventDefault();
+                        setQuery(item);
+                        handleSearch(item, searchType, 1, sortOption, true);
                       }}
-                    />
-                  </button>
-                ))}
+                    >
+                      <Clock className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                      <span className="flex-1 truncate">{item}</span>
+                      <X
+                        className="w-3.5 h-3.5 text-muted-foreground hover:text-foreground shrink-0"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const next = history.filter((_, i) => i !== idx);
+                          localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(next));
+                          setHistory(next);
+                        }}
+                      />
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* 搜索类型选项卡 */}
-      <div className="flex items-stretch border-b border-border overflow-x-auto scrollbar-none">
-        {TABS.map(({ type, label, icon: Icon }) => (
-          <button
-            key={type}
-            type="button"
-            className={`flex-none shrink-0 flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 text-sm border-b-2 whitespace-nowrap transition-colors ${
-              searchType === type
-                ? 'border-primary text-foreground font-medium'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
-            onClick={() => {
-              setSearchType(type);
-              setCurrentPage(1);
-              if (query.trim()) handleSearch(query, type, 1, sortByType[type], true);
-            }}
-          >
-            <Icon className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">{label}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* 结果摘要行已移除：关键词/总数/页码/排序对移动端属冗余噪音，会挤占首屏第一条结果；
-          当前排序仍可从搜索框左侧排序按钮的 title / aria-label 获知 */}
-
-      {/* 搜索结果 */}
-      {loading ? (
-        <div className="space-y-3">
-          {[1, 2, 3, 4, 5].map((i) => (
-            <Skeleton key={i} className="h-20 bg-muted rounded-lg" />
+        {/* 搜索类型选项卡 */}
+        <div className="flex items-stretch border-b border-border overflow-x-auto scrollbar-none">
+          {TABS.map(({ type, label, icon: Icon }) => (
+            <button
+              key={type}
+              type="button"
+              className={`flex-none shrink-0 flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2.5 text-sm border-b-2 whitespace-nowrap transition-colors ${
+                searchType === type
+                  ? 'border-primary text-foreground font-medium'
+                  : 'border-transparent text-muted-foreground hover:text-foreground'
+              }`}
+              onClick={() => {
+                setSearchType(type);
+                setCurrentPage(1);
+                if (query.trim()) handleSearch(query, type, 1, sortByType[type], true);
+              }}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">{label}</span>
+            </button>
           ))}
         </div>
-      ) : !searched ? (
-        <div className="py-20 text-center">
-          <Search className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-          <p className="text-foreground font-medium">{i18n.t('搜索 GitHub')}</p>
-          <p className="text-muted-foreground text-sm mt-1">{i18n.t('输入关键词，按回车或点击搜索')}</p>
-          <p className="text-muted-foreground text-xs mt-1">
-            {i18n.t('快捷键：')}<kbd className="px-1 py-0.5 rounded border border-border bg-secondary font-mono">/</kbd>
-            {' '}{i18n.t('或')}{' '}
-            <kbd className="px-1 py-0.5 rounded border border-border bg-secondary font-mono">Ctrl K</kbd>
-          </p>
-        </div>
-      ) : (
-        <div className={searchType === 'repositories' ? 'space-y-2' : 'space-y-0 bg-card border border-border rounded-lg overflow-hidden'}>
-          {/* 仓库结果 */}
-          {searchType === 'repositories' && (
-            repos.length === 0 ? (
-              <EmptyRepoResult
-                query={query}
-                onRetry={(q) => {
-                  setQuery(q);
-                  handleSearch(q, 'repositories', 1, sortByType.repositories, true);
-                }}
-              />
-            ) : (
-              <div className="space-y-3">
-                {repos.map((repo) => (
-                  <SearchRepoContextMenu key={repo.id} repo={repo}>
-                    <AppStoreRepoCard repo={repo} />
-                  </SearchRepoContextMenu>
-                ))}
-              </div>
-            )
-          )}
 
-          {/* Issue 结果 */}
-          {searchType === 'issues' && (
-            issues.length === 0 ? (
-              <div className="py-12 text-center text-muted-foreground">{i18n.t('无搜索结果')}</div>
-            ) : (
-              issues.map((issue) => (
-                <div
-                  key={issue.id}
-                  className="p-4 border-b border-border last:border-0 hover:bg-secondary/50 transition-colors"
-                >
-                  <div className="flex items-start gap-3">
-                    {issue.pull_request ? (
-                      <GitPullRequest className="w-4 h-4 text-chart-4 mt-0.5 shrink-0" />
-                    ) : issue.state === 'open' ? (
-                      <AlertCircle className="w-4 h-4 text-primary mt-0.5 shrink-0" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <a
-                        href={issue.html_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm font-medium text-accent hover:underline text-balance"
-                      >
-                        {issue.title}
-                      </a>
-                      <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground flex-wrap">
-                        <UserLink login={issue.user.login} className="hover:text-accent hover:underline">{issue.user.login}</UserLink>
-                        <span>{formatRelativeTime(issue.created_at)}</span>
-                        <span className="text-primary">{issue.state === 'open' ? i18n.t('开放') : i18n.t('已关闭')}</span>
-                      </div>
-                    </div>
-                    {issue.labels.map((label) => (
-                      <Badge
-                        key={label.id}
-                        variant="outline"
-                        className="text-xs shrink-0 h-4 px-1.5"
-                        style={{
-                          borderColor: `#${label.color}50`,
-                          backgroundColor: `#${label.color}15`,
-                          color: `#${label.color}`,
-                        }}
-                      >
-                        {label.name}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              ))
-            )
-          )}
-
-          {/* 代码结果 */}
-          {searchType === 'code' && (
-            codeResults.length === 0 ? (
-              <div className="py-12 text-center text-muted-foreground">{i18n.t('无搜索结果')}</div>
-            ) : (
-              codeResults.map((item) => (
-                <button
-                  key={`${item.repository.full_name}:${item.path}:${item.sha}`}
-                  type="button"
-                  className="w-full p-4 hover:bg-secondary/50 transition-colors text-left border-b border-border last:border-0 group"
-                  onClick={() => navigate(`/repos/${item.repository.full_name}/code/${item.path}`)}
-                >
-                  <div className="flex items-start gap-3">
-                    <Code2 className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs text-muted-foreground">{item.repository.full_name}</span>
-                        <span className="text-[10px] text-muted-foreground/60">·</span>
-                        <span className="text-sm font-mono text-accent group-hover:underline break-all">{item.path}</span>
-                      </div>
-                      <p className="text-xs text-muted-foreground mt-1">{item.name}</p>
-                    </div>
-                  </div>
-                </button>
-              ))
-            )
-          )}
-
-          {/* 用户结果 */}
-          {searchType === 'users' && (
-            users.length === 0 ? (
-              <div className="py-12 text-center text-muted-foreground">{i18n.t('无搜索结果')}</div>
-            ) : (
-              users.map((user) => (
-                <UserLink
-                  key={user.id}
-                  login={user.login}
-                  className="flex items-center gap-3 p-4 border-b border-border last:border-0 hover:bg-secondary/50 transition-colors group"
-                >
-                  <Avatar className="w-10 h-10 shrink-0">
-                    <AvatarImage src={user.avatar_url} />
-                    <AvatarFallback className="bg-secondary text-sm">{user.login.substring(0, 2).toUpperCase()}</AvatarFallback>
-                  </Avatar>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-accent group-hover:underline">{user.login}</span>
-                      {user.name && <span className="text-xs text-muted-foreground">{user.name}</span>}
-                    </div>
-                    {user.bio && <p className="text-xs text-muted-foreground mt-0.5 truncate">{user.bio}</p>}
-                    <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground">
-                      <span>{formatNumber(user.followers)} {i18n.t('关注者')}</span>
-                      <span>{user.public_repos} {i18n.t('个仓库')}</span>
-                    </div>
-                  </div>
-                </UserLink>
-              ))
-            )
-          )}
-        </div>
-      )}
-
-      {/* 分页控件 */}
-      {searched && !loading && totalPages > 1 && (
-        <div className="flex items-center justify-center gap-1.5 pt-2 pb-4 flex-wrap">
-          {/* 上一页 */}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-9 px-3 border border-border text-muted-foreground hover:bg-secondary disabled:opacity-40"
-            onClick={() => goToPage(currentPage - 1)}
-            disabled={currentPage === 1 || loading}
-          >
-            <ChevronLeft className="w-4 h-4 mr-1" />
-            {i18n.t('上一页')}</Button>
-
-          {/* 页码 */}
-          <div className="flex items-center gap-1">
-            {getPageNumbers().map((p, idx) =>
-              p === '...' ? (
-                <span key={`ellipsis-${idx}`} className="w-9 h-9 flex items-center justify-center text-sm text-muted-foreground select-none">
-                  ···
-                </span>
+        {/* 结果摘要行已移除：关键词/总数/页码/排序对移动端属冗余噪音，会挤占首屏第一条结果；
+            当前排序仍可从搜索框左侧排序按钮的 title / aria-label 获知 */}
+      </div>
+      <PageScrollArea className="space-y-4 lg:pb-1" role="region" aria-label={i18n.t('搜索结果')} tabIndex={0}>
+        {/* 搜索结果 */}
+        {loading ? (
+          <div className="space-y-3">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <Skeleton key={i} className="h-20 bg-muted rounded-lg" />
+            ))}
+          </div>
+        ) : !searched ? (
+          <div className="py-20 text-center">
+            <Search className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
+            <p className="text-foreground font-medium">{i18n.t('搜索 GitHub')}</p>
+            <p className="text-muted-foreground text-sm mt-1">{i18n.t('输入关键词，按回车或点击搜索')}</p>
+            <p className="text-muted-foreground text-xs mt-1">
+              {i18n.t('快捷键：')}<kbd className="px-1 py-0.5 rounded border border-border bg-secondary font-mono">/</kbd>
+              {' '}{i18n.t('或')}{' '}
+              <kbd className="px-1 py-0.5 rounded border border-border bg-secondary font-mono">Ctrl K</kbd>
+            </p>
+          </div>
+        ) : (
+          <div className={searchType === 'repositories' ? 'space-y-2' : 'space-y-0 bg-card border border-border rounded-lg overflow-hidden'}>
+            {/* 仓库结果 */}
+            {searchType === 'repositories' && (
+              repos.length === 0 ? (
+                <EmptyRepoResult
+                  query={query}
+                  onRetry={(q) => {
+                    setQuery(q);
+                    handleSearch(q, 'repositories', 1, sortByType.repositories, true);
+                  }}
+                />
               ) : (
-                <button
-                  key={p}
-                  type="button"
-                  className={`w-9 h-9 rounded-md text-sm font-medium transition-colors ${
-                    p === currentPage
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:bg-secondary hover:text-foreground border border-border'
-                  }`}
-                  onClick={() => goToPage(p as number)}
-                  disabled={loading}
-                >
-                  {p}
-                </button>
+                <div className="space-y-3">
+                  {repos.map((repo) => (
+                    <SearchRepoContextMenu key={repo.id} repo={repo}>
+                      <AppStoreRepoCard repo={repo} />
+                    </SearchRepoContextMenu>
+                  ))}
+                </div>
+              )
+            )}
+
+            {/* Issue 结果 */}
+            {searchType === 'issues' && (
+              issues.length === 0 ? (
+                <div className="py-12 text-center text-muted-foreground">{i18n.t('无搜索结果')}</div>
+              ) : (
+                issues.map((issue) => (
+                  <div
+                    key={issue.id}
+                    className="p-4 border-b border-border last:border-0 hover:bg-secondary/50 transition-colors"
+                  >
+                    <div className="flex items-start gap-3">
+                      {issue.pull_request ? (
+                        <GitPullRequest className="w-4 h-4 text-chart-4 mt-0.5 shrink-0" />
+                      ) : issue.state === 'open' ? (
+                        <AlertCircle className="w-4 h-4 text-primary mt-0.5 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <a
+                          href={issue.html_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-sm font-medium text-accent hover:underline text-balance"
+                        >
+                          {issue.title}
+                        </a>
+                        <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground flex-wrap">
+                          <UserLink login={issue.user.login} className="hover:text-accent hover:underline">{issue.user.login}</UserLink>
+                          <span>{formatRelativeTime(issue.created_at)}</span>
+                          <span className="text-primary">{issue.state === 'open' ? i18n.t('开放') : i18n.t('已关闭')}</span>
+                        </div>
+                      </div>
+                      {issue.labels.map((label) => (
+                        <Badge
+                          key={label.id}
+                          variant="outline"
+                          className="text-xs shrink-0 h-4 px-1.5"
+                          style={{
+                            borderColor: `#${label.color}50`,
+                            backgroundColor: `#${label.color}15`,
+                            color: `#${label.color}`,
+                          }}
+                        >
+                          {label.name}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )
+            )}
+
+            {/* 代码结果 */}
+            {searchType === 'code' && (
+              codeResults.length === 0 ? (
+                <div className="py-12 text-center text-muted-foreground">{i18n.t('无搜索结果')}</div>
+              ) : (
+                codeResults.map((item) => (
+                  <button
+                    key={`${item.repository.full_name}:${item.path}:${item.sha}`}
+                    type="button"
+                    className="w-full p-4 hover:bg-secondary/50 transition-colors text-left border-b border-border last:border-0 group"
+                    onClick={() => navigate(`/repos/${item.repository.full_name}/code/${item.path}`)}
+                  >
+                    <div className="flex items-start gap-3">
+                      <Code2 className="w-4 h-4 text-muted-foreground mt-0.5 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs text-muted-foreground">{item.repository.full_name}</span>
+                          <span className="text-[10px] text-muted-foreground/60">·</span>
+                          <span className="text-sm font-mono text-accent group-hover:underline break-all">{item.path}</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground mt-1">{item.name}</p>
+                      </div>
+                    </div>
+                  </button>
+                ))
+              )
+            )}
+
+            {/* 用户结果 */}
+            {searchType === 'users' && (
+              users.length === 0 ? (
+                <div className="py-12 text-center text-muted-foreground">{i18n.t('无搜索结果')}</div>
+              ) : (
+                users.map((user) => (
+                  <UserLink
+                    key={user.id}
+                    login={user.login}
+                    className="flex items-center gap-3 p-4 border-b border-border last:border-0 hover:bg-secondary/50 transition-colors group"
+                  >
+                    <Avatar className="w-10 h-10 shrink-0">
+                      <AvatarImage src={user.avatar_url} />
+                      <AvatarFallback className="bg-secondary text-sm">{user.login.substring(0, 2).toUpperCase()}</AvatarFallback>
+                    </Avatar>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-accent group-hover:underline">{user.login}</span>
+                        {user.name && <span className="text-xs text-muted-foreground">{user.name}</span>}
+                      </div>
+                      {user.bio && <p className="text-xs text-muted-foreground mt-0.5 truncate">{user.bio}</p>}
+                      <div className="flex items-center gap-3 mt-0.5 text-xs text-muted-foreground">
+                        <span>{formatNumber(user.followers)} {i18n.t('关注者')}</span>
+                        <span>{user.public_repos} {i18n.t('个仓库')}</span>
+                      </div>
+                    </div>
+                  </UserLink>
+                ))
               )
             )}
           </div>
+        )}
 
-          {/* 下一页 */}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-9 px-3 border border-border text-muted-foreground hover:bg-secondary disabled:opacity-40"
-            onClick={() => goToPage(currentPage + 1)}
-            disabled={currentPage === totalPages || loading}
-          >
-            {i18n.t('下一页')}<ChevronRight className="w-4 h-4 ml-1" />
-          </Button>
-        </div>
-      )}
+        {/* 分页控件 */}
+        {searched && !loading && totalPages > 1 && (
+          <div className="flex items-center justify-center gap-1.5 pt-2 pb-4 flex-wrap">
+            {/* 上一页 */}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 px-3 border border-border text-muted-foreground hover:bg-secondary disabled:opacity-40"
+              onClick={() => goToPage(currentPage - 1)}
+              disabled={currentPage === 1 || loading}
+            >
+              <ChevronLeft className="w-4 h-4 mr-1" />
+              {i18n.t('上一页')}</Button>
+
+            {/* 页码 */}
+            <div className="flex items-center gap-1">
+              {getPageNumbers().map((p, idx) =>
+                p === '...' ? (
+                  <span key={`ellipsis-${idx}`} className="w-9 h-9 flex items-center justify-center text-sm text-muted-foreground select-none">
+                    ···
+                  </span>
+                ) : (
+                  <button
+                    key={p}
+                    type="button"
+                    className={`w-9 h-9 rounded-md text-sm font-medium transition-colors ${
+                      p === currentPage
+                        ? 'bg-primary text-primary-foreground'
+                        : 'text-muted-foreground hover:bg-secondary hover:text-foreground border border-border'
+                    }`}
+                    onClick={() => goToPage(p as number)}
+                    disabled={loading}
+                  >
+                    {p}
+                  </button>
+                )
+              )}
+            </div>
+
+            {/* 下一页 */}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-9 px-3 border border-border text-muted-foreground hover:bg-secondary disabled:opacity-40"
+              onClick={() => goToPage(currentPage + 1)}
+              disabled={currentPage === totalPages || loading}
+            >
+              {i18n.t('下一页')}<ChevronRight className="w-4 h-4 ml-1" />
+            </Button>
+          </div>
+        )}
+      </PageScrollArea>
     </div>
   );
 }

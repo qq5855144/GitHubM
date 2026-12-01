@@ -1,5 +1,6 @@
 // 通知中心
 
+import PageScrollArea from '@/components/layouts/PageScrollArea';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -227,136 +228,139 @@ export default function NotificationsPage() {
   const showMarkAll = filter !== 'done' && (unreadCount > 0 || (filter === 'all' && current?.hasNextPage));
 
   return (
-    <div className="p-4 md:p-6 space-y-4 max-w-4xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl font-bold text-foreground">{i18n.t('通知')}</h1>
-          {unreadCount > 0 && <Badge className="bg-primary text-primary-foreground text-xs">{unreadCount}</Badge>}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" size="sm" disabled={busy || loading}
-            className="text-muted-foreground" onClick={() => void loadNotifications()}>
-            <RefreshCw aria-hidden="true" className={loadingPage === 1 ? 'animate-spin' : undefined} />
-            {i18n.t('刷新')}
-          </Button>
-          {showMarkAll && (
-            <Button variant="outline" size="sm" disabled={busy || loading}
-              onClick={() => void updateInbox({ type: 'all' })}>
-              {action?.type === 'all' ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}
-              {action?.type === 'all' ? i18n.t('处理中...') : i18n.t('全部已读')}
-            </Button>
-          )}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-1">
-        {FILTERS.map(({ value, label }) => (
-          <Button key={value} variant={filter === value ? 'secondary' : 'ghost'} size="sm"
-            aria-pressed={filter === value} disabled={busy} onClick={() => setFilter(value)}>
-            {i18n.t(label)}
-          </Button>
-        ))}
-      </div>
-
-      {loadError && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-4">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-destructive">{i18n.t('加载通知失败')}</p>
-            {loadError.detail && <p className="break-words text-xs text-muted-foreground">{loadError.detail}</p>}
+    <div className="desktop-page max-w-4xl">
+      <div className="desktop-page-toolbar">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h1 className="text-xl font-bold text-foreground">{i18n.t('通知')}</h1>
+            {unreadCount > 0 && <Badge className="bg-primary text-primary-foreground text-xs">{unreadCount}</Badge>}
           </div>
-          <Button size="sm" variant="outline" disabled={busy || loading}
-            onClick={() => void loadNotifications(loadError.page)}>{i18n.t('重试')}</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="ghost" size="sm" disabled={busy || loading}
+              className="text-muted-foreground" onClick={() => void loadNotifications()}>
+              <RefreshCw aria-hidden="true" className={loadingPage === 1 ? 'animate-spin' : undefined} />
+              {i18n.t('刷新')}
+            </Button>
+            {showMarkAll && (
+              <Button variant="outline" size="sm" disabled={busy || loading}
+                onClick={() => void updateInbox({ type: 'all' })}>
+                {action?.type === 'all' ? <Loader2 className="animate-spin" /> : <CheckCircle2 />}
+                {action?.type === 'all' ? i18n.t('处理中...') : i18n.t('全部已读')}
+              </Button>
+            )}
+          </div>
         </div>
-      )}
 
-      {!current && loading ? (
-        <div className="space-y-2" aria-busy="true">
-          {[1, 2, 3, 4, 5].map(i => (
-            <div key={i} className="bg-card border border-border rounded-xl p-4">
-              <Skeleton className="h-5 w-3/4 bg-muted mb-2" />
-              <Skeleton className="h-4 w-1/3 bg-muted" />
-            </div>
+        <div className="flex flex-wrap gap-1">
+          {FILTERS.map(({ value, label }) => (
+            <Button key={value} variant={filter === value ? 'secondary' : 'ghost'} size="sm"
+              aria-pressed={filter === value} disabled={busy} onClick={() => setFilter(value)}>
+              {i18n.t(label)}
+            </Button>
           ))}
         </div>
-      ) : !loadError && current && notifications.length === 0 ? (
-        <div className="bg-card border border-border rounded-xl py-14 text-center">
-          <BellOff className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
-          <p className="text-foreground font-medium">
-            {i18n.t(filter === 'unread' ? '没有未读通知' : filter === 'done' ? '没有已完成的通知' : '暂无通知')}
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {notifications.map(notification => {
-            const destination = notificationDestination(notification);
-            const external = destination.startsWith('https://');
-            const unread = filter !== 'done' && notification.unread;
-            const updating = action?.type !== 'all' && action?.id === notification.id;
-            return (
-              <div key={notification.id} className="bg-card border border-border rounded-xl overflow-hidden">
-                <Link
-                  to={destination}
-                  target={external ? '_blank' : undefined}
-                  rel={external ? 'noopener noreferrer' : undefined}
-                  className={`block px-4 py-3 transition-colors ${unread ? 'bg-primary/[0.03] hover:bg-primary/[0.06]' : 'hover:bg-secondary/50'}`}
-                  onClick={() => { if (unread && !busy) void updateInbox({ type: 'read', id: notification.id }); }}
-                >
-                  <div className="flex items-start gap-3">
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${unread ? 'bg-primary/10' : 'bg-secondary/60'}`}>
-                      {getNotificationIcon(notification.subject.type)}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-start gap-2">
-                        {unread && <span className="mt-1.5 w-2 h-2 rounded-full bg-primary shrink-0" />}
-                        <p className="text-sm font-semibold text-foreground break-words">{notification.subject.title}</p>
-                      </div>
-                      <div className="flex items-center gap-2 mt-1.5 flex-wrap text-xs text-muted-foreground">
-                        <span>{notification.repository.full_name}</span>
-                        <span>·</span>
-                        <span>{formatRelativeTime(notification.updated_at)}</span>
-                      </div>
-                    </div>
-                    {external && <ExternalLink aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />}
-                  </div>
-                </Link>
-                <div className={`flex items-center justify-between gap-2 px-3 py-2 border-t border-border ${unread ? 'bg-primary/5' : 'bg-secondary/20'}`}>
-                  <Badge variant="outline" className="text-xs h-5 px-1.5 border-border text-muted-foreground">
-                    {getTypeLabel(notification.subject.type)}
-                  </Badge>
-                  {filter !== 'done' && (
-                    <div className="flex items-center gap-1">
-                      {unread && (
-                        <Button variant="ghost" size="sm" className="text-muted-foreground h-7 text-xs"
-                          disabled={busy || loading} onClick={() => void updateInbox({ type: 'read', id: notification.id })}>
-                          {updating && action?.type === 'read' && <Loader2 className="animate-spin" />}
-                          {i18n.t('标为已读')}
-                        </Button>
-                      )}
-                      <Button variant="ghost" size="icon" className="size-7 text-muted-foreground"
-                        title={i18n.t('标为完成')} aria-label={i18n.t('标为完成')} disabled={busy || loading}
-                        onClick={() => void updateInbox({ type: 'done', id: notification.id })}>
-                        {updating && action?.type === 'done'
-                          ? <Loader2 className="animate-spin" />
-                          : <Check aria-hidden="true" />}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      </div>
+      <PageScrollArea className="space-y-4 lg:pb-1" role="region" aria-label={i18n.t('通知')} tabIndex={0}>
+        {loadError && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card p-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-destructive">{i18n.t('加载通知失败')}</p>
+              {loadError.detail && <p className="break-words text-xs text-muted-foreground">{loadError.detail}</p>}
+            </div>
+            <Button size="sm" variant="outline" disabled={busy || loading}
+              onClick={() => void loadNotifications(loadError.page)}>{i18n.t('重试')}</Button>
+          </div>
+        )}
 
-      {current?.hasNextPage && loadError?.page !== 1 && (
-        <div className="flex justify-center">
-          <Button variant="outline" size="sm" disabled={busy || loading}
-            onClick={() => void loadNotifications(current.page + 1)}>
-            {loadingPage && loadingPage > 1 ? <Loader2 className="animate-spin" /> : null}
-            {i18n.t('加载更多')}
-          </Button>
-        </div>
-      )}
+        {!current && loading ? (
+          <div className="space-y-2" aria-busy="true">
+            {[1, 2, 3, 4, 5].map(i => (
+              <div key={i} className="bg-card border border-border rounded-xl p-4">
+                <Skeleton className="h-5 w-3/4 bg-muted mb-2" />
+                <Skeleton className="h-4 w-1/3 bg-muted" />
+              </div>
+            ))}
+          </div>
+        ) : !loadError && current && notifications.length === 0 ? (
+          <div className="bg-card border border-border rounded-xl py-14 text-center">
+            <BellOff className="w-10 h-10 text-muted-foreground mx-auto mb-3" />
+            <p className="text-foreground font-medium">
+              {i18n.t(filter === 'unread' ? '没有未读通知' : filter === 'done' ? '没有已完成的通知' : '暂无通知')}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {notifications.map(notification => {
+              const destination = notificationDestination(notification);
+              const external = destination.startsWith('https://');
+              const unread = filter !== 'done' && notification.unread;
+              const updating = action?.type !== 'all' && action?.id === notification.id;
+              return (
+                <div key={notification.id} className="bg-card border border-border rounded-xl overflow-hidden">
+                  <Link
+                    to={destination}
+                    target={external ? '_blank' : undefined}
+                    rel={external ? 'noopener noreferrer' : undefined}
+                    className={`block px-4 py-3 transition-colors ${unread ? 'bg-primary/[0.03] hover:bg-primary/[0.06]' : 'hover:bg-secondary/50'}`}
+                    onClick={() => { if (unread && !busy) void updateInbox({ type: 'read', id: notification.id }); }}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${unread ? 'bg-primary/10' : 'bg-secondary/60'}`}>
+                        {getNotificationIcon(notification.subject.type)}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start gap-2">
+                          {unread && <span className="mt-1.5 w-2 h-2 rounded-full bg-primary shrink-0" />}
+                          <p className="text-sm font-semibold text-foreground break-words">{notification.subject.title}</p>
+                        </div>
+                        <div className="flex items-center gap-2 mt-1.5 flex-wrap text-xs text-muted-foreground">
+                          <span>{notification.repository.full_name}</span>
+                          <span>·</span>
+                          <span>{formatRelativeTime(notification.updated_at)}</span>
+                        </div>
+                      </div>
+                      {external && <ExternalLink aria-hidden="true" className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />}
+                    </div>
+                  </Link>
+                  <div className={`flex items-center justify-between gap-2 px-3 py-2 border-t border-border ${unread ? 'bg-primary/5' : 'bg-secondary/20'}`}>
+                    <Badge variant="outline" className="text-xs h-5 px-1.5 border-border text-muted-foreground">
+                      {getTypeLabel(notification.subject.type)}
+                    </Badge>
+                    {filter !== 'done' && (
+                      <div className="flex items-center gap-1">
+                        {unread && (
+                          <Button variant="ghost" size="sm" className="text-muted-foreground h-7 text-xs"
+                            disabled={busy || loading} onClick={() => void updateInbox({ type: 'read', id: notification.id })}>
+                            {updating && action?.type === 'read' && <Loader2 className="animate-spin" />}
+                            {i18n.t('标为已读')}
+                          </Button>
+                        )}
+                        <Button variant="ghost" size="icon" className="size-7 text-muted-foreground"
+                          title={i18n.t('标为完成')} aria-label={i18n.t('标为完成')} disabled={busy || loading}
+                          onClick={() => void updateInbox({ type: 'done', id: notification.id })}>
+                          {updating && action?.type === 'done'
+                            ? <Loader2 className="animate-spin" />
+                            : <Check aria-hidden="true" />}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {current?.hasNextPage && loadError?.page !== 1 && (
+          <div className="flex justify-center">
+            <Button variant="outline" size="sm" disabled={busy || loading}
+              onClick={() => void loadNotifications(current.page + 1)}>
+              {loadingPage && loadingPage > 1 ? <Loader2 className="animate-spin" /> : null}
+              {i18n.t('加载更多')}
+            </Button>
+          </div>
+        )}
+      </PageScrollArea>
     </div>
   );
 }

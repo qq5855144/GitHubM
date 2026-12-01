@@ -215,6 +215,20 @@
   }
 }
 
+@layer components {
+  .desktop-page {
+    @apply mx-auto w-full space-y-4 p-4 md:p-6 lg:flex lg:h-full lg:min-h-0 lg:flex-col lg:gap-4 lg:space-y-0;
+  }
+
+  .desktop-page-toolbar {
+    @apply space-y-4 lg:max-h-[40%] lg:shrink-0 lg:overflow-y-auto lg:overscroll-y-contain;
+  }
+
+  [data-compact-keyboard] [data-discussion-summary] {
+    display: none;
+  }
+}
+
 @layer utilities {
   /*
    * 长文本收缩工具：

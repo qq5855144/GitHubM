@@ -156,3 +156,44 @@ it('continues loading later starred pages while repository details are open', as
   expect(screen.getByText('repo-105')).toBeVisible();
   expect(getStarred).toHaveBeenCalledTimes(1);
 });
+
+it('tracks the main desktop pane independently of the sidebar', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  const setupPane = (element: HTMLDivElement | null) => {
+    if (!element) return;
+    Object.defineProperties(element, {
+      scrollHeight: { configurable: true, value: 2400 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+  };
+
+  render(
+    <MemoryRouter initialEntries={['/repos']}>
+      <aside aria-label="Sidebar" />
+      <div data-route-scroll="desktop" ref={setupPane} role="region" aria-label="Main pane">
+        <Routes>
+          <Route path="/repos" element={<Link to="/repos/octocat/demo">Open repo</Link>} />
+          <Route path="/repos/:owner/:repo" element={<RepoDetail />} />
+        </Routes>
+      </div>
+      <RouteScrollManager />
+    </MemoryRouter>,
+  );
+
+  const pane = screen.getByRole('region', { name: 'Main pane' });
+  pane.scrollTop = 750;
+  fireEvent.scroll(pane);
+  await waitFor(() => expect(sessionStorage.getItem('githubm_scroll_position:/repos')).toBe('750'));
+  fireEvent.click(screen.getByRole('link', { name: 'Open repo' }));
+  expect(pane.scrollTop).toBe(0);
+  const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
+  sidebar.scrollTop = 200;
+  fireEvent.scroll(sidebar);
+  await act(async () => new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())));
+  expect(sessionStorage.getItem('githubm_scroll_position:/repos/octocat/demo')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
+  expect(pane.scrollTop).toBe(750);
+  expect(sidebar.scrollTop).toBe(200);
+  expect(window.scrollTo).not.toHaveBeenCalled();
+});

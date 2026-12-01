@@ -3,7 +3,7 @@ import { HashRouter as Router, Routes, Route, Navigate, useLocation } from 'reac
 import { Toaster } from '@/components/ui/sonner';
 import { ConfirmDialogHost } from '@/components/ui/confirm-dialog';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
-import MainLayout from '@/components/layouts/MainLayout';
+import MainLayout, { type MainLayoutMode } from '@/components/layouts/MainLayout';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
 import { NetworkStatusBanner } from '@/components/NetworkStatusBanner';
 import { GitHubRateLimitBanner } from '@/components/system/GitHubRateLimitBanner';
@@ -84,11 +84,17 @@ function AccountAssistant() {
 
   return (
     <div hidden={!visible}>
-      <MainLayout active={visible} chatViewport={webViewport}>
+      <MainLayout active={visible} mode={isNativeApp ? 'scroll' : 'viewport-panes'} chatViewport={webViewport}>
         {assistantPage(visible, compactKeyboard)}
       </MainLayout>
     </div>
   );
+}
+
+function ProtectedPageLayout({ mode, children }: { mode?: MainLayoutMode; children: React.ReactNode }) {
+  const isNativeApp = Boolean((window as Window & { AndroidBridge?: unknown }).AndroidBridge);
+  const viewport = useChatViewport(mode === 'viewport-panes' && !isNativeApp);
+  return <MainLayout mode={mode} chatViewport={viewport}>{children}</MainLayout>;
 }
 
 function AppContent() {
@@ -126,7 +132,7 @@ function AppContent() {
               element={
                 <RouteGuard>
                   {route.path !== ASSISTANT_PATH && (
-                    route.ownLayout ? route.element : <MainLayout>{route.element}</MainLayout>
+                    route.ownLayout ? route.element : <ProtectedPageLayout mode={route.layoutMode}>{route.element}</ProtectedPageLayout>
                   )}
                 </RouteGuard>
               }

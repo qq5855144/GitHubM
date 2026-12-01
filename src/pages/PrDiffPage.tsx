@@ -1,5 +1,6 @@
 // PR Diff 对比视图页
 
+import PageScrollArea from '@/components/layouts/PageScrollArea';
 import { Fragment, memo, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import {
@@ -727,122 +728,124 @@ function PrDiff({ owner, repo, number }: { owner: string; repo: string; number: 
   }
 
   return (
-    <div className="p-4 md:p-6 space-y-4 max-w-6xl mx-auto">
-      {/* 面包屑 */}
-      <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
-        <button type="button" className="hover:text-accent" onClick={() => navigate('/repos')}>{i18n.t('仓库')}</button>
-        <ChevronRight className="w-3 h-3" />
-        <button type="button" className="hover:text-accent" onClick={() => navigate(`/repos/${owner}/${repo}`)}>{owner}/{repo}</button>
-        <ChevronRight className="w-3 h-3" />
-        <button type="button" className="hover:text-accent" onClick={() => navigate(`/repos/${owner}/${repo}/pulls`)}>Pull Requests</button>
-        <ChevronRight className="w-3 h-3" />
-        <Link to={detailPath} className="hover:text-accent">#{pr.number}</Link>
-        <ChevronRight className="w-3 h-3" />
-        <span className="text-foreground">Diff</span>
-      </div>
+    <div className="desktop-page max-w-6xl">
+      <div className="desktop-page-toolbar">
+        {/* 面包屑 */}
+        <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
+          <button type="button" className="hover:text-accent" onClick={() => navigate('/repos')}>{i18n.t('仓库')}</button>
+          <ChevronRight className="w-3 h-3" />
+          <button type="button" className="hover:text-accent" onClick={() => navigate(`/repos/${owner}/${repo}`)}>{owner}/{repo}</button>
+          <ChevronRight className="w-3 h-3" />
+          <button type="button" className="hover:text-accent" onClick={() => navigate(`/repos/${owner}/${repo}/pulls`)}>Pull Requests</button>
+          <ChevronRight className="w-3 h-3" />
+          <Link to={detailPath} className="hover:text-accent">#{pr.number}</Link>
+          <ChevronRight className="w-3 h-3" />
+          <span className="text-foreground">Diff</span>
+        </div>
 
-      {/* 标题栏 + 操作 */}
-      <div className="flex items-start gap-3 flex-wrap">
-        <div className="flex-1 min-w-0">
-          <h1 className="break-words text-lg font-bold text-foreground">{pr.title}</h1>
-          <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground flex-wrap">
-            <span>{pr.changed_files} {i18n.t('个文件变更')}</span>
-            <span className="text-success">+{pr.additions} {i18n.t('行')}</span>
-            <span className="text-destructive">-{pr.deletions} {i18n.t('行')}</span>
-            <span>{pr.review_comments} {i18n.t('条行内评论')}</span>
+        {/* 标题栏 + 操作 */}
+        <div className="flex items-start gap-3 flex-wrap">
+          <div className="flex-1 min-w-0">
+            <h1 className="break-words text-lg font-bold text-foreground">{pr.title}</h1>
+            <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground flex-wrap">
+              <span>{pr.changed_files} {i18n.t('个文件变更')}</span>
+              <span className="text-success">+{pr.additions} {i18n.t('行')}</span>
+              <span className="text-destructive">-{pr.deletions} {i18n.t('行')}</span>
+              <span>{pr.review_comments} {i18n.t('条行内评论')}</span>
+            </div>
+          </div>
+
+          {canReview && (
+            <Button size="sm" className="shrink-0 gap-1.5" onClick={() => { setReviewError(''); setReviewOpen(true); }} disabled={revisionChanged}>
+              <MessageCircle className="h-4 w-4" />{i18n.t('提交评审')}
+            </Button>
+          )}
+        </div>
+        {reviewPublished && (
+          <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-success">
+            <CheckCircle2 className="h-4 w-4" />{i18n.t('评审已提交')}
+            <Button variant="link" size="sm" asChild><Link to={`${detailPath}?tab=reviews`}>{i18n.t('查看评审记录')}</Link></Button>
+          </div>
+        )}
+        {commentsError && <p role="status" className="text-sm text-muted-foreground">{i18n.t('暂时无法加载行内评论')}</p>}
+
+        {/* 展示模式与折叠控制 */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1 bg-secondary rounded-lg p-1 w-fit">
+          <button
+            type="button"
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs transition-colors ${mode === 'unified' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+            onClick={() => setMode('unified')}
+          >
+            <AlignJustify className="w-3.5 h-3.5" />
+            {i18n.t('合并视图')}</button>
+          <button
+            type="button"
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs transition-colors ${mode === 'side' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+            onClick={() => setMode('side')}
+          >
+            <Columns2 className="w-3.5 h-3.5" />
+            {i18n.t('分屏视图')}</button>
+        </div>
+          <div className="flex items-center gap-1 bg-secondary rounded-lg p-1 w-fit">
+            <button
+              type="button"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+              onClick={() => setCollapsedFiles(new Set())}
+              disabled={collapsedFiles.size === 0}
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+              {i18n.t('全部展开')}</button>
+            <button
+              type="button"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
+              onClick={() => setCollapsedFiles(new Set(files.map((item) => item.filename)))}
+              disabled={allCollapsed}
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+              {i18n.t('全部折叠')}</button>
           </div>
         </div>
+      </div>
+      <PageScrollArea className="space-y-4 lg:pb-1" role="region" aria-label={"Diff"} tabIndex={0}>
+        {/* 文件 Diff 列表 */}
+        <div className="space-y-3">
+          {files.map((file) => (
+            <FileDiffCard
+              key={file.filename}
+              file={file}
+              mode={mode}
+              collapsed={collapsedFiles.has(file.filename)}
+              onToggle={toggleFile}
+              commentGroups={commentGroups}
+              prHead={pr.head.sha}
+              owner={owner!}
+              repo={repo!}
+              pullNumber={Number(number)}
+              onCommentAdded={handleCommentAdded}
+            />
+          ))}
+        </div>
 
-        {canReview && (
-          <Button size="sm" className="shrink-0 gap-1.5" onClick={() => { setReviewError(''); setReviewOpen(true); }} disabled={revisionChanged}>
-            <MessageCircle className="h-4 w-4" />{i18n.t('提交评审')}
+        {revisionChanged && !reviewOpen && (
+          <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {changedMessage}<Button variant="outline" size="sm" onClick={reloadDiff}>{i18n.t('刷新变更')}</Button>
+          </div>
+        )}
+        {moreFiles && !revisionChanged && (
+          <div className="space-y-2 text-center">
+            {loadError && <p role="alert" className="break-words text-sm text-destructive">{loadError}</p>}
+            <Button variant="outline" onClick={loadMoreFiles} disabled={loadingMore}>
+              {loadingMore ? i18n.t('加载中...') : `${i18n.t('加载更多文件')} (${files.length}/${pr.changed_files})`}
+            </Button>
+          </div>
+        )}
+        {!moreFiles && files.length < pr.changed_files && (
+          <Button size="sm" variant="outline" asChild>
+            <a href={`https://github.com/${owner}/${repo}/pull/${number}/files`} target="_blank" rel="noopener noreferrer">{i18n.t('在 GitHub 查看其余文件')}</a>
           </Button>
         )}
-      </div>
-      {reviewPublished && (
-        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-success">
-          <CheckCircle2 className="h-4 w-4" />{i18n.t('评审已提交')}
-          <Button variant="link" size="sm" asChild><Link to={`${detailPath}?tab=reviews`}>{i18n.t('查看评审记录')}</Link></Button>
-        </div>
-      )}
-      {commentsError && <p role="status" className="text-sm text-muted-foreground">{i18n.t('暂时无法加载行内评论')}</p>}
-
-      {/* 展示模式与折叠控制 */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <div className="flex items-center gap-1 bg-secondary rounded-lg p-1 w-fit">
-        <button
-          type="button"
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs transition-colors ${mode === 'unified' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-          onClick={() => setMode('unified')}
-        >
-          <AlignJustify className="w-3.5 h-3.5" />
-          {i18n.t('合并视图')}</button>
-        <button
-          type="button"
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs transition-colors ${mode === 'side' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-          onClick={() => setMode('side')}
-        >
-          <Columns2 className="w-3.5 h-3.5" />
-          {i18n.t('分屏视图')}</button>
-      </div>
-        <div className="flex items-center gap-1 bg-secondary rounded-lg p-1 w-fit">
-          <button
-            type="button"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
-            onClick={() => setCollapsedFiles(new Set())}
-            disabled={collapsedFiles.size === 0}
-          >
-            <ChevronDown className="w-3.5 h-3.5" />
-            {i18n.t('全部展开')}</button>
-          <button
-            type="button"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-40"
-            onClick={() => setCollapsedFiles(new Set(files.map((item) => item.filename)))}
-            disabled={allCollapsed}
-          >
-            <ChevronUp className="w-3.5 h-3.5" />
-            {i18n.t('全部折叠')}</button>
-        </div>
-      </div>
-
-      {/* 文件 Diff 列表 */}
-      <div className="space-y-3">
-        {files.map((file) => (
-          <FileDiffCard
-            key={file.filename}
-            file={file}
-            mode={mode}
-            collapsed={collapsedFiles.has(file.filename)}
-            onToggle={toggleFile}
-            commentGroups={commentGroups}
-            prHead={pr.head.sha}
-            owner={owner!}
-            repo={repo!}
-            pullNumber={Number(number)}
-            onCommentAdded={handleCommentAdded}
-          />
-        ))}
-      </div>
-
-      {revisionChanged && !reviewOpen && (
-        <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          {changedMessage}<Button variant="outline" size="sm" onClick={reloadDiff}>{i18n.t('刷新变更')}</Button>
-        </div>
-      )}
-      {moreFiles && !revisionChanged && (
-        <div className="space-y-2 text-center">
-          {loadError && <p role="alert" className="break-words text-sm text-destructive">{loadError}</p>}
-          <Button variant="outline" onClick={loadMoreFiles} disabled={loadingMore}>
-            {loadingMore ? i18n.t('加载中...') : `${i18n.t('加载更多文件')} (${files.length}/${pr.changed_files})`}
-          </Button>
-        </div>
-      )}
-      {!moreFiles && files.length < pr.changed_files && (
-        <Button size="sm" variant="outline" asChild>
-          <a href={`https://github.com/${owner}/${repo}/pull/${number}/files`} target="_blank" rel="noopener noreferrer">{i18n.t('在 GitHub 查看其余文件')}</a>
-        </Button>
-      )}
-
+      </PageScrollArea>
       <Dialog open={reviewOpen} onOpenChange={(open) => { if (!submittingReview) setReviewOpen(open); }}>
         <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
           <form onSubmit={handleSubmitReview} className="space-y-4">

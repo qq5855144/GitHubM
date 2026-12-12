@@ -1354,6 +1354,7 @@ login: {
         "会话可选模型": "Models available in chat",
         "添加模型 ID，可用逗号分隔": "Add model IDs, separated by commas",
         "搜索模型": "Search models",
+        "模型列表": "Model list",
         "没有匹配的模型": "No matching models",
         "移除模型 {{model}}": "Remove model {{model}}",
         "拉取模型": "Fetch models",

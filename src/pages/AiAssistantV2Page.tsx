@@ -70,6 +70,7 @@ import type { GitHubRepo } from '@/types/types';
 import { Button } from '@/components/ui/button';
 import { confirmAction } from '@/components/ui/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import {
@@ -393,6 +394,7 @@ function ModelPickerDialog({
   onOpenSettings: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const currentProvider = providers.find(item => item.type === currentType) || providers[0];
   const term = query.trim().toLowerCase();
   const filteredProviders = providers.map(provider => ({
@@ -400,41 +402,62 @@ function ModelPickerDialog({
     models: provider.models?.filter(model =>
       `${provider.label} ${model.label} ${model.value}`.toLowerCase().includes(term)),
   })).filter(provider => provider.models?.length);
+
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    setExpanded({});
+  };
+
   useEffect(() => {
-    if (!open) setQuery('');
+    if (!open) {
+      setQuery('');
+      setExpanded({});
+    }
   }, [open]);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85dvh] max-w-[calc(100%-2rem)] overflow-y-auto p-4 md:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <ModelAvatar modelDef={currentProvider} size="sm" />
-            {i18n.t('会话模型')}
-          </DialogTitle>
-        </DialogHeader>
-        <div className="flex flex-wrap gap-1.5 text-[10px] text-muted-foreground">
-          <Badge variant="secondary" className="text-[9px]">{currentProvider.label}</Badge>
-          <Badge variant="outline" className="text-[9px]">{i18n.t('上下文')} {Math.round(capabilities.contextWindow / 1000)}K</Badge>
-          <Badge variant="outline" className="text-[9px]">{capabilities.supportsTools ? i18n.t('支持工具') : i18n.t('仅聊天')}</Badge>
-          {capabilities.supportsVision && <Badge variant="outline" className="text-[9px]">{i18n.t('支持图片')}</Badge>}
+      <DialogContent className="flex max-h-[85dvh] max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 md:max-w-md">
+        <div className="shrink-0 space-y-3 px-4 pb-3 pt-4">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <ModelAvatar modelDef={currentProvider} size="sm" />
+              {i18n.t('会话模型')}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-wrap gap-1.5 text-[10px] text-muted-foreground">
+            <Badge variant="secondary" className="text-[9px]">{currentProvider.label}</Badge>
+            <Badge variant="outline" className="text-[9px]">{i18n.t('上下文')} {Math.round(capabilities.contextWindow / 1000)}K</Badge>
+            <Badge variant="outline" className="text-[9px]">{capabilities.supportsTools ? i18n.t('支持工具') : i18n.t('仅聊天')}</Badge>
+            {capabilities.supportsVision && <Badge variant="outline" className="text-[9px]">{i18n.t('支持图片')}</Badge>}
+          </div>
+          <Input value={query} onChange={event => updateQuery(event.target.value)}
+            aria-label={i18n.t('搜索模型')} placeholder={i18n.t('搜索模型')} />
         </div>
-        <Input value={query} onChange={event => setQuery(event.target.value)}
-          aria-label={i18n.t('搜索模型')} placeholder={i18n.t('搜索模型')} />
-        <div className="max-h-[50dvh] space-y-3 overflow-y-auto">
+        <div role="region" aria-label={i18n.t('模型列表')} className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-4 pb-3">
           {!filteredProviders.length && <p className="p-3 text-center text-xs text-muted-foreground">{i18n.t('没有匹配的模型')}</p>}
           {filteredProviders.map(provider => (
-            <div key={provider.type}>
-              <div className="mb-1 flex items-center gap-1.5 px-1 text-[10px] text-muted-foreground">
-                <ModelAvatar modelDef={provider} size="sm" />
-                <span className="font-medium">{modelDisplayName(provider.label)}</span>
-                {provider.needKey && !loadProviderKey(provider.type) && provider.type !== currentType && <span>· {i18n.t('未配置 Key')}</span>}
-              </div>
-              <div className="space-y-1">
+            <Collapsible
+              key={provider.type}
+              open={expanded[provider.type] ?? Boolean(term)}
+              onOpenChange={isExpanded => setExpanded(previous => ({ ...previous, [provider.type]: isExpanded }))}
+            >
+              <CollapsibleTrigger asChild>
+                <button type="button" className="group flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-left text-xs hover:bg-muted/50">
+                  <ModelAvatar modelDef={provider} size="sm" />
+                  <span className="min-w-0 flex-1 truncate font-medium">{modelDisplayName(provider.label)}</span>
+                  {provider.needKey && !loadProviderKey(provider.type) && provider.type !== currentType && (
+                    <span className="shrink-0 text-[10px] text-muted-foreground">{i18n.t('未配置 Key')}</span>
+                  )}
+                  <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
+                </button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="mt-1 space-y-1 pl-3">
                 {(provider.models || []).map(model => {
                   const selected = provider.type === currentType && model.value === currentModel;
                   return (
                     <button
-                      key={`${provider.type}:${model.value}`}
+                      key={model.value}
                       type="button"
                       aria-pressed={selected}
                       onClick={() => {
@@ -456,14 +479,16 @@ function ModelPickerDialog({
                     </button>
                   );
                 })}
-              </div>
-            </div>
+              </CollapsibleContent>
+            </Collapsible>
           ))}
         </div>
-        <Button type="button" variant="outline" size="sm" className="w-full gap-1.5" onClick={onOpenSettings}>
-          <Settings className="h-3.5 w-3.5" />
-          {i18n.t('打开模型设置')}
-        </Button>
+        <div className="shrink-0 border-t border-border px-4 py-3">
+          <Button type="button" variant="outline" size="sm" className="w-full gap-1.5" onClick={onOpenSettings}>
+            <Settings className="h-3.5 w-3.5" />
+            {i18n.t('打开模型设置')}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -182,6 +182,11 @@ export type SSEChunk = SSEEnvelope & (
 
 // ── 模型配置 ────────────────────────────────────────────────────────────────────
 
+export interface AvailableModel {
+  id: string;
+  name: string;
+}
+
 export interface ModelConfig {
   type: ModelType;
   api_key?: string;
@@ -193,6 +198,8 @@ export interface ModelConfig {
   /** 模型思考强度；off=关闭思考，auto/undefined=模型默认 */
   reasoning_effort?: 'off' | 'low' | 'medium' | 'high' | 'max';
   model?: string;
+  customModels?: AvailableModel[];
+  manualModels?: string[];
   /** 自定义接口的能力可由用户覆盖。 */
   supportsTools?: boolean;
   supportsVision?: boolean;

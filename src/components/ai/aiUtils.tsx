@@ -1,4 +1,5 @@
 // AI 助手共享工具函数 & 常量
+import { normalizeApiKey } from '@/lib/ai-endpoint';
 import React, { useState } from 'react';
 import type { ModelConfig, ModelType, SSEChunk } from './aiTypes';
 import DiffBlock from './DiffBlock';
@@ -230,11 +231,26 @@ export function loadModelConfig(): ModelConfig {
   return { type: 'deepseek' };
 }
 
-export function loadCustomModelSettings(config: ModelConfig): Pick<ModelConfig, 'endpoint' | 'model' | 'supportsTools' | 'supportsVision' | 'stream'> {
-  if (config.type === 'custom') {
-    const { endpoint, model, supportsTools, supportsVision, stream } = config;
-    return { endpoint, model, supportsTools, supportsVision, stream };
+type CustomModelSettings = Pick<ModelConfig,
+  'endpoint' | 'model' | 'supportsTools' | 'supportsVision' | 'stream' | 'customModels' | 'manualModels'>;
+
+function customModelSettings(config: ModelConfig): CustomModelSettings {
+  const { endpoint, model, supportsTools, supportsVision, stream, customModels, manualModels } = config;
+  return { endpoint, model, supportsTools, supportsVision, stream, customModels, manualModels };
+}
+
+export function getCustomModelOptions(config: CustomModelSettings) {
+  const models = new Map<string, string>();
+  for (const { id, name } of config.customModels ?? []) models.set(id, name);
+  for (const id of [config.model, ...(config.manualModels ?? [])]) {
+    const model = id?.trim();
+    if (model && !models.has(model)) models.set(model, model);
   }
+  return Array.from(models, ([value, label]) => ({ value, label }));
+}
+
+export function loadCustomModelSettings(config: ModelConfig): CustomModelSettings {
+  if (config.type === 'custom') return customModelSettings(config);
   try {
     const raw = getSecureItem(CUSTOM_MODEL_SETTINGS_KEY);
     return raw ? JSON.parse(raw) : {};
@@ -248,15 +264,16 @@ export function saveModelConfig(cfg: ModelConfig): void {
   if (cfg.type !== 'custom') {
     const previous = loadModelConfig();
     if (previous.type === 'custom') {
-      const { endpoint, model, api_key, supportsTools, supportsVision, stream } = previous;
-      setSecureItem(CUSTOM_MODEL_SETTINGS_KEY, JSON.stringify({ endpoint, model, supportsTools, supportsVision, stream }));
-      if (api_key) setSecureItem('ai_api_key_custom', api_key);
+      setSecureItem(CUSTOM_MODEL_SETTINGS_KEY, JSON.stringify(customModelSettings(previous)));
+      const key = normalizeApiKey(previous.api_key);
+      if (key) setSecureItem('ai_api_key_custom', key);
     }
   }
-  setSecureItem(MODEL_CONFIG_KEY, JSON.stringify(cfg));
+  const key = normalizeApiKey(cfg.api_key);
+  setSecureItem(MODEL_CONFIG_KEY, JSON.stringify({ ...cfg, api_key: key || undefined }));
   // 同步更新独立 key 存储，保持两者一致
   if (cfg.type !== 'wenxin') {
-    if (cfg.api_key?.trim()) setSecureItem(`ai_api_key_${cfg.type}`, cfg.api_key.trim());
+    if (key) setSecureItem(`ai_api_key_${cfg.type}`, key);
     else removeSecureItem(`ai_api_key_${cfg.type}`);
   }
 }

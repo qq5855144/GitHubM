@@ -1,5 +1,5 @@
 // AI Assistant V2 — OpenAI 兼容 Provider 层
-import { normalizeChatEndpoint } from '@/lib/ai-endpoint';
+import { normalizeApiKey, normalizeChatEndpoint, postChatCompletion } from '@/lib/ai-endpoint';
 import type { ModelConfig } from '@/components/ai/aiTypes';
 import { getModelCapabilities } from './modelCapabilities';
 import type {
@@ -34,7 +34,7 @@ function getRequestUrl(config: ModelConfig): { url: string; proxy: boolean } {
     throw new Error('请先在模型设置中填写接口地址');
   }
   const explicitProxy = config.proxy_url?.trim().replace(/\/+$/, '');
-  if (explicitProxy && (config.type !== 'custom' || config.api_key?.trim())) {
+  if (explicitProxy && (config.type !== 'custom' || normalizeApiKey(config.api_key))) {
     return { url: `${explicitProxy}/v1/chat/completions`, proxy: true };
   }
   // 默认直连模型官方接口：API Key 不经过任何第三方。
@@ -111,7 +111,7 @@ export function buildProviderRequest(
 ): { url: string; headers: Record<string, string>; body: Record<string, unknown> } {
   const { url, proxy } = getRequestUrl(config);
   if (!url) throw new Error('请先在模型设置中填写接口地址');
-  const apiKey = config.api_key?.trim();
+  const apiKey = normalizeApiKey(config.api_key);
   if (!apiKey && config.type !== 'custom') throw new Error('请先在模型设置中填写 API Key');
 
   const headers: Record<string, string> = {
@@ -128,7 +128,7 @@ export function buildProviderRequest(
   }
 
   const body: Record<string, unknown> = {
-    model: config.model || defaultModelFor(config.type),
+    model: config.model?.trim() || defaultModelFor(config.type),
     messages: sanitizeToolCallPairing(stripReasoningContent(messages)).map(message => (
       config.supportsVision === false && Array.isArray(message.content)
         ? { ...message, content: message.content.map(part => part.type === 'text' ? part.text : '[图片附件]').join('\n') }
@@ -202,16 +202,14 @@ export async function streamProvider(
 
   try {
     const prepared = buildProviderRequest(config, messages, tools);
-    const res = await fetch(prepared.url, {
-      method: 'POST',
-      headers: prepared.headers,
-      body: JSON.stringify(prepared.body),
-      signal: requestController.signal,
-    });
+    const res = await postChatCompletion(prepared.url, prepared.headers, prepared.body, requestController.signal);
 
     if (!res.ok) {
       const raw = await res.text().catch(() => '');
-      throw new Error(`HTTP ${res.status}${raw ? `: ${parseErrorBody(raw)}` : ''}`);
+      const key = normalizeApiKey(config.api_key);
+      const detail = raw ? parseErrorBody(raw) : '';
+      const safeDetail = key ? detail.split(key).join('[redacted]') : detail;
+      throw new Error(`HTTP ${res.status}${safeDetail ? `: ${safeDetail}` : ''}`);
     }
     if (!res.body) throw new Error('模型没有返回流式响应体');
 

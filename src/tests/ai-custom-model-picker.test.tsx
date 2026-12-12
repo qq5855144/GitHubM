@@ -17,6 +17,8 @@ afterEach(() => {
 it('selects the saved custom model and sends chat to its endpoint with its own key', async () => {
   saveModelConfig({
     type: 'custom', endpoint: 'https://custom.example/v1', model: 'custom-model', api_key: 'custom-key',
+    customModels: [{ id: 'custom-model', name: 'First model' }, { id: 'other-model', name: 'Second model' }],
+    manualModels: ['manual-model'],
   });
   saveModelConfig({ type: 'openai', model: 'gpt-4o-mini', api_key: 'openai-key' });
   const fetch = vi.fn(async () => new Response('data: {"choices":[{"delta":{"content":"Hello"}}]}\n\ndata: [DONE]\n\n'));
@@ -26,8 +28,12 @@ it('selects the saved custom model and sends chat to its endpoint with its own k
   render(<MemoryRouter><AiAssistantV2Page /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'GPT-4o Mini' }));
   const dialog = await screen.findByRole('dialog');
-  fireEvent.click(within(dialog).getByRole('button', { name: /custom-model/ }));
-  await screen.findByRole('button', { name: 'custom-model' });
+  const query = within(dialog).getByRole('textbox', { name: i18n.t('搜索模型') });
+  expect(within(dialog).getByRole('button', { name: /manual-model/ })).toBeVisible();
+  fireEvent.change(query, { target: { value: 'second' } });
+  expect(within(dialog).queryByRole('button', { name: /custom-model/ })).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: /other-model/ }));
+  await screen.findByRole('button', { name: 'Second model' });
   fireEvent.change(screen.getByPlaceholderText(i18n.t('输入消息… Enter 发送，Shift+Enter 换行')), {
     target: { value: 'Hello' },
   });
@@ -36,6 +42,6 @@ it('selects the saved custom model and sends chat to its endpoint with its own k
   await waitFor(() => expect(fetch).toHaveBeenCalledWith('https://custom.example/v1/chat/completions',
     expect.objectContaining({
       headers: expect.objectContaining({ Authorization: 'Bearer custom-key' }),
-      body: expect.stringContaining('"model":"custom-model"'),
+      body: expect.stringContaining('"model":"other-model"'),
     })));
 });

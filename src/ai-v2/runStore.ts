@@ -1,3 +1,4 @@
+import { LEGACY_CUSTOM_PROVIDER_ID } from '@/components/ai/aiTypes';
 import type { ModelConfig } from '@/components/ai/aiTypes';
 // AI V2 — Run Store：持久化运行摘要，用于历史、诊断和后续恢复
 import type { AgentCheckpoint, AgentEvent, RepoContext, V2ProviderMessage } from './types';
@@ -173,6 +174,7 @@ export function finishRun(
 export interface RunBinding {
   repo: RepoContext | null;
   provider: ModelConfig['type'];
+  customProviderId?: string;
   model: string;
   endpoint: string;
   proxy: string;
@@ -185,6 +187,9 @@ export function runBinding(repo: RepoContext | null, config: ModelConfig): RunBi
   return {
     repo: repo ? { fullName: repo.fullName, defaultBranch: repo.defaultBranch, branch: repo.branch || repo.defaultBranch } : null,
     provider: config.type,
+    // 旧接口的断点记录没有 ID，保留其绑定格式。
+    ...(config.type === 'custom' && config.customProviderId && config.customProviderId !== LEGACY_CUSTOM_PROVIDER_ID
+      ? { customProviderId: config.customProviderId } : {}),
     model: config.model || '',
     endpoint: config.endpoint?.trim() || '',
     proxy: config.proxy_url?.trim() || '',

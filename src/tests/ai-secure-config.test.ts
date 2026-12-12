@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadCustomModelSettings, loadModelConfig, saveModelConfig, loadProviderKey, saveProviderKey } from '@/components/ai/aiUtils';
+import { deleteCustomProvider, loadCustomModelSettings, loadCustomProviders, loadModelConfig, saveCustomProvider, saveModelConfig, loadProviderKey, saveProviderKey } from '@/components/ai/aiUtils';
 
 interface Bridge {
   secureGet?: (key: string) => string | null;
@@ -64,7 +64,30 @@ describe('AI model config secure storage', () => {
       endpoint: 'https://custom.example/v1', model: 'my-model',
     });
     expect(loadProviderKey('custom')).toBe('sk-custom');
-    expect(store.get('ai_assistant_custom_model_settings')).not.toContain('sk-custom');
+    expect(store.get('ai_assistant_custom_model_settings')).toBeUndefined();
     expect(localStorage.getItem('ai_assistant_custom_model_settings')).toBeNull();
+  });
+
+  it('migrates the inactive legacy custom interface and does not restore it after deletion', () => {
+    const store = installBridge();
+    store.set('ai_assistant_model_config', JSON.stringify({
+      type: 'openai', model: 'gpt-4o-mini', api_key: 'active-key',
+    }));
+    store.set('ai_assistant_custom_model_settings', JSON.stringify({
+      endpoint: 'https://legacy.example/v1/models', model: 'legacy-model', manualModels: ['manual-legacy'],
+    }));
+    store.set('ai_api_key_custom', 'legacy-key');
+    const [legacy] = loadCustomProviders();
+    expect(legacy).toMatchObject({
+      endpoint: 'https://legacy.example/v1', model: 'legacy-model', api_key: 'legacy-key', manualModels: ['manual-legacy'],
+    });
+
+    saveCustomProvider({ type: 'custom', endpoint: 'https://new.example/v1', model: 'new-model', api_key: 'new-key' }, 'New API');
+    expect(loadModelConfig()).toMatchObject({ type: 'openai', api_key: 'active-key' });
+    expect(localStorage.getItem('ai_assistant_model_config')).toBeNull();
+    deleteCustomProvider(legacy.id);
+    expect(loadCustomProviders()).toMatchObject([{ name: 'New API', api_key: 'new-key' }]);
+    expect(store.get('ai_assistant_model_config')).not.toContain('legacy-key');
+    expect(store.get('ai_api_key_custom')).toBeUndefined();
   });
 });

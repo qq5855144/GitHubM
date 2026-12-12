@@ -1,7 +1,8 @@
 // AI 助手共享工具函数 & 常量
-import { normalizeApiKey } from '@/lib/ai-endpoint';
+import { normalizeApiKey, normalizeBaseEndpoint } from '@/lib/ai-endpoint';
 import React, { useState } from 'react';
-import type { ModelConfig, ModelType, SSEChunk } from './aiTypes';
+import { LEGACY_CUSTOM_PROVIDER_ID } from './aiTypes';
+import type { CustomModelSettings, CustomProvider, ModelConfig, ModelType, SSEChunk } from './aiTypes';
 import DiffBlock from './DiffBlock';
 import CodeBlock from './CodeBlock';
 import { WenxinIcon, DeepSeekIcon, GeminiIcon, QwenIcon, OpenAIIcon, CustomIcon } from './ModelIcons';
@@ -208,35 +209,64 @@ export function modelDisplayName(label?: string): string {
   return (label || '').replace(/[（(][^）)]*[）)]/g, '').trim();
 }
 
-export function loadModelConfig(): ModelConfig {
-  try {
-    const raw = getSecureItem(MODEL_CONFIG_KEY);
-    if (raw) {
-      const cfg = JSON.parse(raw) as ModelConfig;
-      // 旧版本曾把内置代理写进配置。该代理域名可能停止维护，
-      // 这里一次性迁移为直连；用户手动填写的其他代理地址不受影响。
-      if (cfg?.proxy_url && cfg.proxy_url.trim().replace(/\/+$/, '') === LEGACY_DEFAULT_PROXY) {
-        const { proxy_url: _legacyProxy, ...rest } = cfg;
-        try { setSecureItem(MODEL_CONFIG_KEY, JSON.stringify(rest)); } catch { /* ignore */ }
-        return rest;
-      }
-      // 旧版本「文心」平台内置免费通道已随后端移除：
-      // 自动迁移到 DeepSeek（需用户自填 API Key），兼容老用户配置
-      if (cfg && cfg.type === 'wenxin') {
-        return { type: 'deepseek' };
-      }
-      return cfg;
-    }
-  } catch { /* ignore */ }
-  return { type: 'deepseek' };
-}
-
-type CustomModelSettings = Pick<ModelConfig,
-  'endpoint' | 'model' | 'supportsTools' | 'supportsVision' | 'stream' | 'customModels' | 'manualModels'>;
-
-function customModelSettings(config: ModelConfig): CustomModelSettings {
+function customModelSettings(config: CustomModelSettings): CustomModelSettings {
   const { endpoint, model, supportsTools, supportsVision, stream, customModels, manualModels } = config;
   return { endpoint, model, supportsTools, supportsVision, stream, customModels, manualModels };
+}
+
+function readLegacyCustomProviders(config: ModelConfig): CustomProvider[] {
+  const active = config.type === 'custom' && Boolean(config.endpoint);
+  try {
+    const settings: CustomModelSettings = active ? config : JSON.parse(getSecureItem(CUSTOM_MODEL_SETTINGS_KEY) || '{}') ?? {};
+    const endpoint = normalizeBaseEndpoint(settings.endpoint);
+    if (!endpoint) return [];
+    const apiKey = active ? config.api_key : getSecureItem('ai_api_key_custom') ?? undefined;
+    return [{
+      ...customModelSettings(settings),
+      id: LEGACY_CUSTOM_PROVIDER_ID,
+      endpoint,
+      api_key: normalizeApiKey(apiKey) || undefined,
+    }];
+  } catch {
+    return [];
+  }
+}
+
+function readModelSettings(): { config: ModelConfig; customProviders: CustomProvider[] } {
+  let stored: (ModelConfig & { customProviders?: CustomProvider[] }) | undefined;
+  try {
+    stored = JSON.parse(getSecureItem(MODEL_CONFIG_KEY) || 'null') ?? undefined;
+  } catch { /* ignore */ }
+  const { customProviders, ...config } = stored?.type ? stored : { type: 'deepseek' as const };
+  const providers = customProviders ?? readLegacyCustomProviders(config);
+  // 旧版本内置的代理已停止维护，将其迁移为直连。
+  if (config.proxy_url?.trim().replace(/\/+$/, '') === LEGACY_DEFAULT_PROXY) delete config.proxy_url;
+  if (config.type === 'wenxin') return { config: { type: 'deepseek' }, customProviders: providers };
+  if (config.type === 'custom' && !customProviders && providers.length) {
+    config.customProviderId = LEGACY_CUSTOM_PROVIDER_ID;
+  }
+  return { config, customProviders: providers };
+}
+
+export function withCustomProvider(config: ModelConfig, provider?: CustomProvider): ModelConfig {
+  return {
+    ...config,
+    ...customModelSettings(provider ?? {}),
+    type: 'custom',
+    customProviderId: provider?.id,
+    api_key: provider?.api_key,
+  };
+}
+
+export function loadModelConfig(): ModelConfig {
+  const { config, customProviders } = readModelSettings();
+  if (config.type !== 'custom') return config;
+  const provider = customProviders.find(item => item.id === config.customProviderId);
+  return withCustomProvider(config, provider);
+}
+
+export function loadCustomProviders(): CustomProvider[] {
+  return readModelSettings().customProviders;
 }
 
 export function getCustomModelOptions(config: CustomModelSettings) {
@@ -249,37 +279,94 @@ export function getCustomModelOptions(config: CustomModelSettings) {
   return Array.from(models, ([value, label]) => ({ value, label }));
 }
 
+/** 兼容旧的单接口调用方。会话应直接按接口 ID 读取。 */
 export function loadCustomModelSettings(config: ModelConfig): CustomModelSettings {
   if (config.type === 'custom') return customModelSettings(config);
-  try {
-    const raw = getSecureItem(CUSTOM_MODEL_SETTINGS_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
+  const [provider] = loadCustomProviders();
+  return provider ? customModelSettings(provider) : {};
+}
+
+function writeModelSettings(config: ModelConfig, customProviders: CustomProvider[]): void {
+  const persisted = config.type === 'custom'
+    ? { ...withCustomProvider(config), customProviderId: config.customProviderId }
+    : { ...config, customProviderId: undefined };
+  const value = JSON.stringify({ ...persisted, customProviders });
+  setSecureItem(MODEL_CONFIG_KEY, value);
+  // Web 的存储适配层会忽略配额错误，确认写入后才清理旧配置。
+  if (getSecureItem(MODEL_CONFIG_KEY) !== value) throw new Error('模型设置写入失败');
+  removeSecureItem(CUSTOM_MODEL_SETTINGS_KEY);
+  removeSecureItem('ai_api_key_custom');
+}
+
+function buildCustomProvider(config: ModelConfig, id: string, name?: string): CustomProvider {
+  return {
+    ...customModelSettings(config),
+    id,
+    name,
+    endpoint: normalizeBaseEndpoint(config.endpoint),
+    api_key: normalizeApiKey(config.api_key) || undefined,
+  };
+}
+
+function upsertCustomProvider(providers: CustomProvider[], provider: CustomProvider): CustomProvider[] {
+  if (!providers.some(item => item.id === provider.id)) return [...providers, provider];
+  return providers.map(item => item.id === provider.id ? provider : item);
+}
+
+export function saveCustomProvider(draft: ModelConfig, name: string): void {
+  const { config, customProviders } = readModelSettings();
+  const id = draft.customProviderId ?? crypto.randomUUID();
+  if (draft.customProviderId && !customProviders.some(provider => provider.id === id)) {
+    throw new Error('自定义接口已删除');
   }
+  const provider = buildCustomProvider(draft, id, name.trim() || undefined);
+  if (!provider.endpoint || !provider.model?.trim()) throw new Error('自定义接口配置无效');
+  if (!provider.name && id !== LEGACY_CUSTOM_PROVIDER_ID) provider.name = new URL(provider.endpoint).host;
+  const nextConfig = customProviders.length ? config : withCustomProvider(config, provider);
+  writeModelSettings(nextConfig, upsertCustomProvider(customProviders, provider));
+}
+
+export function setDefaultCustomProvider(id: string): void {
+  const { config, customProviders } = readModelSettings();
+  const provider = customProviders.find(item => item.id === id);
+  if (!provider?.model) throw new Error('请先选择或输入模型 ID');
+  writeModelSettings(withCustomProvider(config, provider), customProviders);
+}
+
+export function deleteCustomProvider(id: string): void {
+  const { config, customProviders } = readModelSettings();
+  const nextConfig = config.customProviderId === id ? withCustomProvider(config) : config;
+  writeModelSettings(nextConfig, customProviders.filter(provider => provider.id !== id));
 }
 
 export function saveModelConfig(cfg: ModelConfig): void {
-  // 切换默认提供商前保留自定义接口，也兼容只存在于旧版全局配置中的旧数据。
-  if (cfg.type !== 'custom') {
-    const previous = loadModelConfig();
-    if (previous.type === 'custom') {
-      setSecureItem(CUSTOM_MODEL_SETTINGS_KEY, JSON.stringify(customModelSettings(previous)));
-      const key = normalizeApiKey(previous.api_key);
-      if (key) setSecureItem('ai_api_key_custom', key);
+  const { customProviders } = readModelSettings();
+  if (cfg.type === 'custom') {
+    // 仅旧调用方会把完整的单接口配置直接存为默认配置。
+    if (!cfg.customProviderId && cfg.endpoint) {
+      const existing = customProviders.find(provider => provider.id === LEGACY_CUSTOM_PROVIDER_ID);
+      const provider = buildCustomProvider(cfg, LEGACY_CUSTOM_PROVIDER_ID, existing?.name);
+      if (provider.endpoint) {
+        writeModelSettings(withCustomProvider(cfg, provider), upsertCustomProvider(customProviders, provider));
+        return;
+      }
     }
+    writeModelSettings(cfg, customProviders);
+    return;
   }
   const key = normalizeApiKey(cfg.api_key);
-  setSecureItem(MODEL_CONFIG_KEY, JSON.stringify({ ...cfg, api_key: key || undefined }));
-  // 同步更新独立 key 存储，保持两者一致
-  if (cfg.type !== 'wenxin') {
-    if (key) setSecureItem(`ai_api_key_${cfg.type}`, key);
-    else removeSecureItem(`ai_api_key_${cfg.type}`);
-  }
+  writeModelSettings({ ...cfg, api_key: key || undefined }, customProviders);
+  if (cfg.type === 'wenxin') return;
+  if (key) setSecureItem(`ai_api_key_${cfg.type}`, key);
+  else removeSecureItem(`ai_api_key_${cfg.type}`);
 }
 
 /** 加载指定平台独立存储的 API Key */
 export function loadProviderKey(type: ModelType): string {
+  if (type === 'custom') {
+    const config = loadModelConfig();
+    return (config.type === 'custom' ? config.api_key : loadCustomProviders()[0]?.api_key) ?? '';
+  }
   try {
     return getSecureItem(`ai_api_key_${type}`) ?? '';
   } catch { return ''; }
@@ -287,15 +374,24 @@ export function loadProviderKey(type: ModelType): string {
 
 /** 保存指定平台独立存储的 API Key，并在该平台为当前活跃模型时同步更新 modelConfig */
 export function saveProviderKey(type: ModelType, key: string): void {
-  if (key.trim()) {
-    setSecureItem(`ai_api_key_${type}`, key.trim());
-  } else {
-    removeSecureItem(`ai_api_key_${type}`);
+  if (type === 'custom') {
+    const { config, customProviders } = readModelSettings();
+    const provider = config.type === 'custom'
+      ? customProviders.find(item => item.id === config.customProviderId)
+      : customProviders[0];
+    if (provider) {
+      const next = { ...provider, api_key: normalizeApiKey(key) || undefined };
+      writeModelSettings(config, upsertCustomProvider(customProviders, next));
+    }
+    return;
   }
-  // 若该平台正是当前活跃模型，同步更新 modelConfig 中的 api_key
   const current = loadModelConfig();
   if (current.type === type) {
     saveModelConfig({ ...current, api_key: key.trim() || undefined });
+  } else if (key.trim()) {
+    setSecureItem(`ai_api_key_${type}`, key.trim());
+  } else {
+    removeSecureItem(`ai_api_key_${type}`);
   }
 }
 

@@ -56,15 +56,15 @@ import {
   ModelAvatar,
   getCustomModelOptions,
   getModelDef,
-  loadCustomModelSettings,
+  loadCustomProviders,
   loadModelConfig,
   loadProviderKey,
   modelDisplayName,
 } from '@/components/ai/aiUtils';
 import { normalizeChatEndpoint } from '@/lib/ai-endpoint';
-import type { ModelType } from '@/components/ai/aiTypes';
+import { LEGACY_CUSTOM_PROVIDER_ID } from '@/components/ai/aiTypes';
+import type { ModelConfig, ModelType } from '@/components/ai/aiTypes';
 import { getModelCapabilities } from '@/ai-v2/modelCapabilities';
-import type { ModelConfig } from '@/components/ai/aiTypes';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { GitHubRepo } from '@/types/types';
 import { Button } from '@/components/ui/button';
@@ -374,11 +374,14 @@ function ApplyPatchDialog({
   );
 }
 
+type ModelPickerProvider = (typeof MODEL_DEFS)[number] & { id: string; customProviderId?: string };
+
 function ModelPickerDialog({
   open,
   onOpenChange,
   providers,
   currentType,
+  currentProviderId,
   currentModel,
   capabilities,
   onSelect,
@@ -386,16 +389,17 @@ function ModelPickerDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  providers: typeof MODEL_DEFS;
-  currentType: string;
+  providers: ModelPickerProvider[];
+  currentType: ModelType;
+  currentProviderId: string;
   currentModel: string;
   capabilities: ReturnType<typeof getModelCapabilities>;
-  onSelect: (type: string, model: string) => void;
+  onSelect: (type: ModelType, model: string, customProviderId?: string) => void;
   onOpenSettings: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const currentProvider = providers.find(item => item.type === currentType) || providers[0];
+  const currentProvider = providers.find(item => item.id === currentProviderId) ?? getModelDef(currentType);
   const term = query.trim().toLowerCase();
   const filteredProviders = providers.map(provider => ({
     ...provider,
@@ -438,14 +442,16 @@ function ModelPickerDialog({
           {!filteredProviders.length && <p className="p-3 text-center text-xs text-muted-foreground">{i18n.t('没有匹配的模型')}</p>}
           {filteredProviders.map(provider => (
             <Collapsible
-              key={provider.type}
-              open={expanded[provider.type] ?? Boolean(term)}
-              onOpenChange={isExpanded => setExpanded(previous => ({ ...previous, [provider.type]: isExpanded }))}
+              key={provider.id}
+              open={expanded[provider.id] ?? Boolean(term)}
+              onOpenChange={isExpanded => setExpanded(previous => ({ ...previous, [provider.id]: isExpanded }))}
             >
               <CollapsibleTrigger asChild>
                 <button type="button" className="group flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-left text-xs hover:bg-muted/50">
                   <ModelAvatar modelDef={provider} size="sm" />
-                  <span className="min-w-0 flex-1 truncate font-medium">{modelDisplayName(provider.label)}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {provider.customProviderId ? provider.label : modelDisplayName(provider.label)}
+                  </span>
                   {provider.needKey && !loadProviderKey(provider.type) && provider.type !== currentType && (
                     <span className="shrink-0 text-[10px] text-muted-foreground">{i18n.t('未配置 Key')}</span>
                   )}
@@ -454,14 +460,14 @@ function ModelPickerDialog({
               </CollapsibleTrigger>
               <CollapsibleContent className="mt-1 space-y-1 pl-3">
                 {(provider.models || []).map(model => {
-                  const selected = provider.type === currentType && model.value === currentModel;
+                  const selected = provider.id === currentProviderId && model.value === currentModel;
                   return (
                     <button
                       key={model.value}
                       type="button"
                       aria-pressed={selected}
                       onClick={() => {
-                        onSelect(provider.type, model.value);
+                        onSelect(provider.type, model.value, provider.customProviderId);
                         onOpenChange(false);
                       }}
                       className={cn(
@@ -1008,6 +1014,7 @@ export default function AiAssistantV2Page({ visible = true, compactKeyboard = fa
   );
   const [streaming, setStreaming] = useState(false);
   const [modelConfig, setModelConfig] = useState<ModelConfig>(loadModelConfig);
+  const [customProviders, setCustomProviders] = useState(loadCustomProviders);
   const [character, setCharacter] = useState<CharacterCard>(() => loadActiveCharacter(user?.login));
   const [v2Settings, setV2Settings] = useState(() => loadV2Settings());
   const [repoDialogOpen, setRepoDialogOpen] = useState(false);
@@ -1124,40 +1131,51 @@ export default function AiAssistantV2Page({ visible = true, compactKeyboard = fa
   });
   const sessionType = (activeSession?.modelType as ModelType | undefined) || modelConfig.type;
   const providerDef = useMemo(() => getModelDef(sessionType), [sessionType]);
-  const defaultProviderModel = providerDef.models?.[0]?.value || '';
-  const customSettings = useMemo(() => loadCustomModelSettings(modelConfig), [modelConfig]);
-  const customOptions = useMemo(() => getCustomModelOptions(customSettings), [customSettings]);
-  const customModel = customSettings.model?.trim() || customOptions[0]?.value || '';
+  const customProviderId = sessionType === 'custom'
+    ? activeSession?.modelType === 'custom'
+      ? activeSession.customProviderId ?? LEGACY_CUSTOM_PROVIDER_ID
+      : modelConfig.customProviderId
+    : undefined;
+  const customProvider = customProviders.find(provider => provider.id === customProviderId);
+  const customOptions = useMemo(() => getCustomModelOptions(customProvider ?? {}), [customProvider]);
   const sessionModel = activeSession?.model || (
-    sessionType === 'custom' ? customModel
-      : sessionType === modelConfig.type ? modelConfig.model || '' : defaultProviderModel
+    sessionType === 'custom' ? customProvider?.model?.trim() || customOptions[0]?.value || ''
+      : sessionType === modelConfig.type ? modelConfig.model || '' : providerDef.models?.[0]?.value || ''
   );
-  const sessionApiKey = (sessionType === modelConfig.type ? modelConfig.api_key : loadProviderKey(sessionType)) || '';
-  const sessionEndpoint = sessionType === 'custom' ? customSettings.endpoint : undefined;
+  const sessionApiKey = sessionType === 'custom' ? customProvider?.api_key
+    : sessionType === modelConfig.type ? modelConfig.api_key : loadProviderKey(sessionType);
+  const sessionEndpoint = customProvider?.endpoint;
   const effectiveConfig = useMemo<ModelConfig>(() => {
     const capabilities = getModelCapabilities(sessionType, sessionModel);
     return {
       ...modelConfig, type: sessionType, model: sessionModel, api_key: sessionApiKey, endpoint: sessionEndpoint,
-      stream: sessionType === 'custom' ? customSettings.stream : undefined,
-      supportsTools: sessionType === 'custom' ? customSettings.supportsTools ?? capabilities.supportsTools : capabilities.supportsTools,
-      supportsVision: sessionType === 'custom' ? customSettings.supportsVision ?? capabilities.supportsVision : capabilities.supportsVision,
+      customProviderId,
+      stream: customProvider?.stream,
+      supportsTools: customProvider?.supportsTools ?? capabilities.supportsTools,
+      supportsVision: customProvider?.supportsVision ?? capabilities.supportsVision,
     };
-  }, [modelConfig, sessionType, sessionModel, sessionApiKey, sessionEndpoint, customSettings]);
-  const pickerProviders = useMemo(() => MODEL_DEFS.map(provider => {
-    if (provider.type !== 'custom' || !normalizeChatEndpoint(customSettings.endpoint)) return provider;
-    const options = [...customOptions];
-    if (sessionType === 'custom' && sessionModel && !options.some(model => model.value === sessionModel)) {
-      options.unshift({ value: sessionModel, label: sessionModel });
-    }
-    return { ...provider, models: options };
-  }), [customSettings.endpoint, customOptions, sessionType, sessionModel]);
+  }, [modelConfig, sessionType, sessionModel, sessionApiKey, sessionEndpoint, customProviderId, customProvider]);
+  const pickerProviders = useMemo<ModelPickerProvider[]>(() => [
+    ...MODEL_DEFS.filter(provider => provider.type !== 'custom')
+      .map(provider => ({ ...provider, id: provider.type })),
+    ...customProviders.filter(provider => normalizeChatEndpoint(provider.endpoint)).map(provider => {
+      const def = getModelDef('custom');
+      const options = getCustomModelOptions(provider);
+      if (provider.id === customProviderId && sessionModel && !options.some(model => model.value === sessionModel)) {
+        options.unshift({ value: sessionModel, label: sessionModel });
+      }
+      return { ...def, id: provider.id, customProviderId: provider.id, label: provider.name || def.label, models: options };
+    }),
+  ], [customProviders, customProviderId, sessionModel]);
   const binding = useMemo(() => runBinding(repoContext, effectiveConfig), [repoContext, effectiveConfig]);
   const modelDef = providerDef;
   const hasModelKey = sessionType === 'custom' || Boolean(effectiveConfig.api_key?.trim());
   const needsCustomEndpoint = sessionType === 'custom' && !normalizeChatEndpoint(sessionEndpoint);
   const needsCustomModel = sessionType === 'custom' && !sessionModel;
-  const customConfigError = needsCustomEndpoint ? i18n.t('请先填写接口地址')
-    : needsCustomModel ? i18n.t('请先选择或输入模型 ID') : '';
+  const missingCustomProvider = Boolean(customProviderId && !customProvider);
+  const customConfigError = missingCustomProvider ? i18n.t('此会话的自定义接口已删除，请重新选择模型')
+    : needsCustomEndpoint ? i18n.t('请先填写接口地址')
+      : needsCustomModel ? i18n.t('请先选择或输入模型 ID') : '';
   const modelCapabilities = useMemo(
     () => ({
       ...getModelCapabilities(effectiveConfig.type, sessionModel),
@@ -1174,6 +1192,7 @@ export default function AiAssistantV2Page({ visible = true, compactKeyboard = fa
   useEffect(() => {
     if (!visible) return;
     setModelConfig(loadModelConfig());
+    setCustomProviders(loadCustomProviders());
     setV2Settings(loadV2Settings());
     setCharacter(loadActiveCharacter(user?.login));
   }, [user?.login, visible]);
@@ -2244,11 +2263,12 @@ export default function AiAssistantV2Page({ visible = true, compactKeyboard = fa
     return () => { sessionLoadSequence.current++; };
   }, [activeId, user?.login, visible]);
 
-  const handleSelectModel = (type: string, model: string) => {
+  const handleSelectModel = (type: ModelType, model: string, customProviderId?: string) => {
     if (abortRef.current || sessionLoading) return;
     updateActiveSession(session => ({
       ...session,
       modelType: type,
+      customProviderId,
       model,
       updatedAt: new Date().toISOString(),
     }));
@@ -2478,7 +2498,10 @@ export default function AiAssistantV2Page({ visible = true, compactKeyboard = fa
           {(!hasModelKey || needsCustomEndpoint || needsCustomModel) && (
             <button
               type="button"
-              onClick={() => navigate('/ai-settings/model')}
+              onClick={() => {
+                if (missingCustomProvider) setModelDialogOpen(true);
+                else navigate('/ai-settings/model');
+              }}
               className="mx-2 mt-2 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-700 dark:text-amber-300 sm:mx-3"
             >
               <Settings className="h-4 w-4 shrink-0" />
@@ -2930,6 +2953,7 @@ const args = approvalRequest.arguments as Record<string, unknown>;
         onOpenChange={setModelDialogOpen}
         providers={pickerProviders}
         currentType={sessionType}
+        currentProviderId={customProviderId || sessionType}
         currentModel={sessionModel}
         capabilities={modelCapabilities}
         onSelect={handleSelectModel}

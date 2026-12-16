@@ -3,11 +3,13 @@
  *
  * 统计口径：
  * - 只保留一个「访问量」指标
- * - 同一 GitHub 用户 30 分钟内只计 1 次
+ * - 同一 GitHub 用户 10 分钟内只计 1 次，按北京时间分日
  * - 不记录路径、PV/UV、IP、登录名或明文 Token
  * - 计数状态存放在 Durable Object，无需单独部署数据库
  * - 私有仓库通过 /v1/export 拉取每日快照归档
  */
+
+import { shiftVisitDay, visitDay, VISIT_WINDOW_MS } from '../../shared/visitStatsClock';
 
 export interface Env {
   STATS: DurableObjectNamespace;
@@ -36,7 +38,8 @@ interface ProfileAchievement {
   count: number | null;
 }
 
-const RATE_WINDOW_MS = 30 * 60 * 1000;
+const VISIT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_SUMMARY_DAYS = 3650;
 const MAX_EXPORT_DAYS = 3650;
 const AUTH_CACHE_SECONDS = 600;
@@ -72,16 +75,6 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('');
-}
-
-function utcDay(timestamp = Date.now()): string {
-  return new Date(timestamp).toISOString().slice(0, 10);
-}
-
-function shiftDay(day: string, delta: number): string {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + delta);
-  return date.toISOString().slice(0, 10);
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -171,11 +164,15 @@ async function handleHit(request: Request, env: Env): Promise<Response> {
   if (!user) return json({ ok: false, error: 'unauthorized' }, 401);
 
   const hash = await userIdHash(user, env);
+  const payload = await request.json<{ visitId?: unknown }>().catch(() => null);
+  const visitId = typeof payload?.visitId === 'string' && VISIT_ID_PATTERN.test(payload.visitId)
+    ? payload.visitId.toLowerCase()
+    : undefined;
   const response = await getCounter(env).fetch(
     new Request('https://stats.internal/hit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userHash: hash }),
+      body: JSON.stringify({ userHash: hash, visitId }),
     }),
   );
   return json(await response.json(), response.status);
@@ -195,7 +192,7 @@ async function handleSummary(request: Request, env: Env): Promise<Response> {
     : 7;
 
   const response = await readCounterSummary(env, days);
-  return json(await response.json(), response.status, 'private, max-age=30');
+  return json(await response.json(), response.status, 'no-store');
 }
 
 async function handleExport(request: Request, env: Env): Promise<Response> {
@@ -376,7 +373,7 @@ async function route(request: Request, env: Env): Promise<Response> {
 export class StatsCounter {
   private readonly sql: SqlStorage;
 
-  constructor(ctx: DurableObjectState, readonly env: Env) {
+  constructor(private readonly ctx: DurableObjectState, readonly env: Env) {
     this.sql = ctx.storage.sql;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS daily_stats (
@@ -390,6 +387,15 @@ export class StatsCounter {
         last_at INTEGER NOT NULL
       );
     `);
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS visit_receipts (
+        user_id_hash TEXT NOT NULL,
+        visit_id TEXT NOT NULL,
+        received_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id_hash, visit_id)
+      );
+    `);
+    this.sql.exec(`CREATE INDEX IF NOT EXISTS visit_receipts_received_at ON visit_receipts (received_at)`);
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS achievement_cache (
         login TEXT PRIMARY KEY,
@@ -420,34 +426,46 @@ export class StatsCounter {
   }
 
   private async handleHitAsync(request: Request): Promise<Response> {
-    const body = (await request.json()) as { userHash?: unknown };
+    const body = await request.json<{ userHash?: unknown; visitId?: string }>();
     const hash = typeof body.userHash === 'string' ? body.userHash : '';
     if (!/^[a-f0-9]{64}$/.test(hash)) {
       return internalJson({ ok: false, error: 'invalid_user_hash' }, 400);
     }
 
-    const now = Date.now();
-    const day = utcDay(now);
-    const recent = this.sql
-      .exec<{ last_at: number }>(`SELECT last_at FROM last_hits WHERE user_id_hash = ?`, hash)
-      .toArray()[0];
+    return this.ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      const recent = this.sql
+        .exec<{ last_at: number }>(`SELECT last_at FROM last_hits WHERE user_id_hash = ?`, hash)
+        .toArray()[0];
+      const retryAfterMs = recent ? Math.max(0, recent.last_at + VISIT_WINDOW_MS - now) : 0;
 
-    if (recent && now - Number(recent.last_at) < RATE_WINDOW_MS) {
-      return internalJson({ ok: true, counted: false });
-    }
+      if (body.visitId) {
+        const receipt = this.sql.exec(
+          `INSERT INTO visit_receipts (user_id_hash, visit_id, received_at) VALUES (?, ?, ?)
+           ON CONFLICT(user_id_hash, visit_id) DO NOTHING
+           RETURNING visit_id`,
+          hash,
+          body.visitId,
+          now,
+        ).toArray();
+        if (!receipt.length) return internalJson({ ok: true, counted: false, retryAfterMs });
+      }
 
-    this.sql.exec(
-      `INSERT INTO last_hits (user_id_hash, last_at) VALUES (?, ?)
-       ON CONFLICT(user_id_hash) DO UPDATE SET last_at = excluded.last_at`,
-      hash,
-      now,
-    );
-    this.sql.exec(
-      `INSERT INTO daily_stats (day, visits) VALUES (?, 1)
-       ON CONFLICT(day) DO UPDATE SET visits = visits + 1`,
-      day,
-    );
-    return internalJson({ ok: true, counted: true });
+      if (retryAfterMs > 0) return internalJson({ ok: true, counted: false, retryAfterMs });
+
+      this.sql.exec(
+        `INSERT INTO last_hits (user_id_hash, last_at) VALUES (?, ?)
+         ON CONFLICT(user_id_hash) DO UPDATE SET last_at = excluded.last_at`,
+        hash,
+        now,
+      );
+      this.sql.exec(
+        `INSERT INTO daily_stats (day, visits) VALUES (?, 1)
+         ON CONFLICT(day) DO UPDATE SET visits = visits + 1`,
+        visitDay(now),
+      );
+      return internalJson({ ok: true, counted: true, retryAfterMs: VISIT_WINDOW_MS });
+    });
   }
 
   private handleSummary(request: Request): Response {
@@ -456,8 +474,8 @@ export class StatsCounter {
     const days = Number.isFinite(requestedDays)
       ? Math.min(Math.max(requestedDays, 1), MAX_EXPORT_DAYS)
       : 7;
-    const today = utcDay();
-    const startDay = shiftDay(today, -(days - 1));
+    const today = visitDay();
+    const startDay = shiftVisitDay(today, -(days - 1));
 
     const rows = this.sql
       .exec<{ date: string; visits: number }>(
@@ -471,7 +489,7 @@ export class StatsCounter {
     let periodVisits = 0;
     let periodActiveDays = 0;
     for (let offset = -(days - 1); offset <= 0; offset += 1) {
-      const date = shiftDay(today, offset);
+      const date = shiftVisitDay(today, offset);
       const visits = byDay.get(date) ?? 0;
       periodVisits += visits;
       if (visits > 0) periodActiveDays += 1;
@@ -544,10 +562,9 @@ export class StatsCounter {
   }
 
   private handleCleanup(): Response {
-    this.sql.exec(
-      `DELETE FROM last_hits WHERE last_at < ?`,
-      Date.now() - 7 * 24 * 60 * 60 * 1000,
-    );
+    const cutoff = Date.now() - RETENTION_MS;
+    this.sql.exec(`DELETE FROM last_hits WHERE last_at < ?`, cutoff);
+    this.sql.exec(`DELETE FROM visit_receipts WHERE received_at < ?`, cutoff);
     return internalJson({ ok: true });
   }
 }

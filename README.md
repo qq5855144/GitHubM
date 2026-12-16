@@ -86,7 +86,7 @@ GitHubM 把 GitHub 的日常操作集中到一个界面里：仓库、Issue、Pu
 - **国际化**：中英双语全站切换（i18next + react-i18next）
 - **多账号**：本地保存多个 GitHub Token，一键切换，互不干扰
 - **离线感知**：`NetworkStatusBanner` 实时提示网络断开与恢复
-- **隐私**：访问统计完全本地化（localStorage 记录 PV / UV），不上报任何服务器
+- **访问统计** 登录后上报全网访问量，同一 GitHub 账号 10 分钟内只计一次，按北京时间分日。全网服务不可用时可查看缓存或本机统计
 - **大列表性能**：虚拟滚动（`@tanstack/react-virtual`）+ 分页，长日志与长文件不卡顿
 
 ---
@@ -473,7 +473,7 @@ tag v* ────► tauri-build（三平台桌面安装包）
 
 - **GitHub Token** 仅存本机：Android 使用 Android Keystore 加密后写入私有 SharedPreferences，Web 端回退 localStorage；所有请求直连 `api.github.com`，不经过任何第三方服务器
 - **模型 API Key** 同样仅本地保存；默认只发送到模型官方域名，不经过第三方。只有在设置中手动填写代理地址时，请求才会经该代理转发（代理不记录请求体与 Authorization）
-- **访问统计** 完全本地计算 PV / UV，无上报
+- **访问统计** 登录后由统计服务校验 GitHub Token，并按匿名化账号 ID 去重。计数记录不保留明文 Token、访问路径或 IP
 - **代码安全**：`check_security` 工具与 `auto_review` 规则会扫描硬编码密钥、`eval`、SQL 注入、XSS 等常见风险
 - **依赖忽略**：`.gitignore` 已排除 `node_modules`、`dist`、`*.keystore`（示例证书除外）、`local.properties` 等
 

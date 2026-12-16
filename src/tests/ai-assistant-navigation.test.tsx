@@ -29,6 +29,7 @@ vi.mock('@/components/layouts/MainLayout', () => ({
 vi.mock('@/components/ui/sonner', () => ({ Toaster: () => null }));
 vi.mock('@/components/system/LaunchUpdateChecker', () => ({ default: () => null }));
 vi.mock('@/lib/visitStats', () => ({
+  enableVisitRecovery: vi.fn(),
   recordVisit: vi.fn(),
   recordGlobalVisit: vi.fn(),
 }));

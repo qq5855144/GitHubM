@@ -5,7 +5,7 @@
 ## 统计口径
 
 - 单一「访问量」指标，不再区分 PV / UV
-- 同一 GitHub 账号 30 分钟内只计 1 次
+- 同一 GitHub 账号 10 分钟内只计 1 次，按北京时间（Asia/Shanghai）分日
 - 不记录路径、IP、登录名或明文 Token
 - 计数存储在 Durable Object SQLite 中，不需要单独创建 D1 数据库
 
@@ -17,6 +17,8 @@
 | POST | `/v1/hit` | GitHub Token | 上报一次访问 |
 | GET | `/v1/summary?days=7` | GitHub Token | 读取统计 |
 | GET | `/v1/export?days=365` | `STATS_SECRET` | 私有仓库归档导出 |
+
+`POST /v1/hit` 接受可选的 `visitId`。客户端重试同一次上报时复用该 ID。响应中的 `retryAfterMs` 是账号距离下一次可计数的剩余时间。
 
 ## 环境变量 / Secret
 

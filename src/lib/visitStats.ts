@@ -1,13 +1,25 @@
 // 访问统计：全网统一访问量 + 本机访问量兜底
-// 全网数据由 Cloudflare Worker + D1 提供。
+// 全网数据存放于 Cloudflare Durable Object。
+import { shiftVisitDay, visitDay, VISIT_TIME_ZONE, VISIT_WINDOW_MS } from '../../shared/visitStatsClock';
 
 const STORE_KEY = 'visit_stats_local';
 const LAST_VISIT_KEY = 'visit_last_path';
 const VISIT_DEBOUNCE_MS = 2000;
 
-const REMOTE_CACHE_KEY = 'visit_stats_global_cache_v2';
-const REMOTE_LAST_KEY = 'visit_global_last_v2';
-const REMOTE_RATE_WINDOW_MS = 30 * 60 * 1000;
+const REMOTE_CACHE_KEY = 'visit_stats_global_cache_v3';
+const HIT_TIMEOUT_MS = 10_000;
+const RETRY_DELAYS_MS = [2_000, 10_000, 30_000];
+const MAX_PENDING_AGE_MS = 24 * 60 * 60 * 1000;
+const reportTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: VISIT_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
 
 const STATS_API_URL = (import.meta.env.VITE_STATS_API_URL || '').trim().replace(/\/+$/, '');
 
@@ -84,11 +96,8 @@ function saveStore(store: VisitStore): void {
   } catch { /* ignore */ }
 }
 
-function todayKey(): string {
-  const date = new Date();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
+export function formatVisitTime(timestamp: string): string {
+  return reportTimeFormatter.format(new Date(timestamp));
 }
 
 function toCount(value: unknown): number {
@@ -120,7 +129,7 @@ export async function recordVisit(pagePath?: string): Promise<void> {
     }
 
     const store = loadStore();
-    const key = todayKey();
+    const key = visitDay();
     const day = store.days[key] ?? { pv: 0, paths: {} };
     day.pv += 1;
     day.paths[path] = (day.paths[path] ?? 0) + 1;
@@ -132,35 +141,108 @@ export async function recordVisit(pagePath?: string): Promise<void> {
 }
 
 // ── 全网访问上报 ─────────────────────────────────────────────────────────
-export async function recordGlobalVisit(token?: string | null): Promise<void> {
-  if (!token || !STATS_API_URL) return;
+interface VisitReporter {
+  inFlight?: Promise<void>;
+  pending?: { id: string; createdAt: number };
+  eligibleAt: number;
+  retries: number;
+  retryTimer?: ReturnType<typeof setTimeout>;
+}
 
-  const stamp = Date.now();
-  try {
-    const last = Number(sessionStorage.getItem(REMOTE_LAST_KEY) || 0);
-    if (Number.isFinite(last) && stamp - last < REMOTE_RATE_WINDOW_MS) return;
-    sessionStorage.setItem(REMOTE_LAST_KEY, String(stamp));
-  } catch {
-    // sessionStorage 不可用时依赖服务端 30 分钟去重
-  }
+const visitReporters = new Map<string, VisitReporter>();
 
+function clearVisitRetry(reporter: VisitReporter): void {
+  clearTimeout(reporter.retryTimer);
+  reporter.retryTimer = undefined;
+}
+
+export function enableVisitRecovery(token: string): () => void {
+  const onOnline = () => {
+    const reporter = visitReporters.get(token);
+    if (!reporter?.pending) return;
+    clearVisitRetry(reporter);
+    reporter.retries = 0;
+    void recordGlobalVisit(token);
+  };
+  window.addEventListener('online', onOnline);
+  return () => {
+    window.removeEventListener('online', onOnline);
+    const reporter = visitReporters.get(token);
+    if (reporter) clearVisitRetry(reporter);
+    visitReporters.delete(token);
+  };
+}
+
+function scheduleVisitRetry(token: string, reporter: VisitReporter): void {
+  const delay = RETRY_DELAYS_MS[reporter.retries];
+  if (delay === undefined || navigator.onLine === false || visitReporters.get(token) !== reporter) return;
+  reporter.retries += 1;
+  reporter.retryTimer = setTimeout(() => {
+    reporter.retryTimer = undefined;
+    void recordGlobalVisit(token);
+  }, delay);
+}
+
+async function submitVisit(token: string, reporter: VisitReporter, visitId: string): Promise<void> {
+  // 以请求发出时的单调时钟为起点，网络往返时间不会把服务端剩余窗口延长。
+  const startedAt = performance.now();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), HIT_TIMEOUT_MS);
   try {
     const response = await fetch(`${STATS_API_URL}/v1/hit`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
       },
+      body: JSON.stringify({ visitId }),
       credentials: 'omit',
       keepalive: true,
+      signal: controller.signal,
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  } catch {
-    // 上报失败时不阻塞界面；移除本地节流，下一次路由变化可重试。
-    try {
-      if (sessionStorage.getItem(REMOTE_LAST_KEY) === String(stamp)) {
-        sessionStorage.removeItem(REMOTE_LAST_KEY);
+    if (!response.ok) {
+      if (response.status >= 500 || response.status === 408 || response.status === 429) {
+        scheduleVisitRetry(token, reporter);
+        return;
       }
-    } catch { /* ignore */ }
+    } else {
+      const result = await response.json() as { ok?: boolean; retryAfterMs?: number };
+      if (!result.ok) throw new Error('访问上报尚未确认');
+      const delay = toCount(result.retryAfterMs);
+      reporter.eligibleAt = startedAt + Math.min(delay, VISIT_WINDOW_MS);
+    }
+    reporter.pending = undefined;
+    reporter.retries = 0;
+  } catch {
+    scheduleVisitRetry(token, reporter);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function recordGlobalVisit(token?: string | null): Promise<void> {
+  if (!token || !STATS_API_URL) return;
+
+  let reporter = visitReporters.get(token);
+  if (!reporter) {
+    reporter = { eligibleAt: 0, retries: 0 };
+    visitReporters.set(token, reporter);
+  }
+  if (reporter.inFlight) return reporter.inFlight;
+  if (performance.now() < reporter.eligibleAt || reporter.retryTimer !== undefined) return;
+
+  const now = Date.now();
+  if (!reporter.pending || now - reporter.pending.createdAt >= MAX_PENDING_AGE_MS) {
+    reporter.pending = { id: crypto.randomUUID(), createdAt: now };
+    reporter.retries = 0;
+  }
+  if (navigator.onLine === false) return;
+
+  reporter.inFlight = submitVisit(token, reporter, reporter.pending.id);
+  try {
+    await reporter.inFlight;
+  } finally {
+    reporter.inFlight = undefined;
   }
 }
 
@@ -195,12 +277,14 @@ function writeGlobalCache(days: number, trend: DailyStats[], summary: VisitSumma
 }
 
 async function fetchGlobalVisitStats(token: string, days: number): Promise<VisitStatsResult> {
+  await visitReporters.get(token)?.inFlight;
   const response = await fetch(`${STATS_API_URL}/v1/summary?days=${days}`, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/json',
     },
     credentials: 'omit',
+    cache: 'no-store',
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
@@ -228,7 +312,7 @@ async function fetchGlobalVisitStats(token: string, days: number): Promise<Visit
 // ── 本机统计读取 ─────────────────────────────────────────────────────────
 function fetchLocalVisitStats(days: number): VisitStatsResult {
   const store = loadStore();
-  const today = new Date();
+  const today = visitDay();
   const trend: DailyStats[] = [];
   let periodVisits = 0;
   let allTimeVisits = 0;
@@ -240,18 +324,17 @@ function fetchLocalVisitStats(days: number): VisitStatsResult {
   }
 
   for (let offset = days - 1; offset >= 0; offset -= 1) {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset);
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const key = shiftVisitDay(today, -offset);
     const visits = store.days[key]?.pv ?? 0;
     periodVisits += visits;
     trend.push({
       date: key,
-      label: `${date.getMonth() + 1}/${date.getDate()}`,
+      label: labelForDate(key),
       visits,
     });
   }
 
-  const todayVisits = store.days[todayKey()]?.pv ?? 0;
+  const todayVisits = store.days[today]?.pv ?? 0;
 
   return {
     trend,

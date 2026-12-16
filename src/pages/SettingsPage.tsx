@@ -57,7 +57,8 @@ import { MODEL_DEFS, loadProviderKey, saveProviderKey } from '@/components/ai/ai
 import { getProviderStats, getTotalRequestCount, clearAllUsage, type ProviderStats } from '@/components/ai/usageStats';
 import AgentDiagnosticsPanel from '@/components/ai/AgentDiagnosticsPanel';
 import { formatCostUsd, getModelPrice, SOURCES } from '@/components/ai/modelPricing';
-import { fetchVisitStats, type DailyStats, type VisitSummary, type VisitStatsSource } from '@/lib/visitStats';
+import { fetchVisitStats, formatVisitTime, type DailyStats, type VisitSummary, type VisitStatsSource } from '@/lib/visitStats';
+import { VISIT_WINDOW_MINUTES } from '../../shared/visitStatsClock';
 import { getSecureItem } from '@/lib/secureStorage';
 import {
   DEFAULT_DOWNLOAD_PROXY_URL,
@@ -460,9 +461,9 @@ export default function SettingsPage() {
 
   const visitSourceText =
     visitSource === 'global'
-      ? '全网访问量，同一 GitHub 账号 30 分钟内只计一次'
+      ? `全网访问量，同一 GitHub 账号 ${VISIT_WINDOW_MINUTES} 分钟内只计一次`
       : visitSource === 'global-cache'
-        ? `全网缓存数据${visitUpdatedAt ? `，缓存于 ${new Date(visitUpdatedAt).toLocaleString('zh-CN')}` : ''}`
+        ? `全网缓存数据${visitUpdatedAt ? `，缓存于 ${formatVisitTime(visitUpdatedAt)}（北京时间）` : ''}`
         : '本机访问量，全网统计服务暂不可用';
 
   const changeLanguage = (lng: string) => {
@@ -1396,7 +1397,7 @@ export default function SettingsPage() {
         </div>
 
         <p className="text-xs text-muted-foreground">
-          访问量按 GitHub 账号去重，同一账号 30 分钟内只计一次；不记录路径、IP、登录名或明文 Token。
+          同一 GitHub 账号 {VISIT_WINDOW_MINUTES} 分钟内只计一次。统计按北京时间分日。
         </p>
       </SectionGroup>
 

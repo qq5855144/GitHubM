@@ -39,6 +39,7 @@ const ExportPage = lazy(() => import('./pages/ExportPage'));
 const UploadPage = lazy(() => import('./pages/UploadPage'));
 const PagesDeployPage = lazy(() => import('./pages/PagesDeployPage'));
 const ArtifactsPage = lazy(() => import('./pages/ArtifactsPage'));
+const ReleaseUploadPage = lazy(() => import('./pages/ReleaseUploadPage'));
 const AppStoreRepoDetailPage = lazy(() => import('./pages/AppStoreRepoDetailPage'));
 const GraphQLPlaygroundPage = lazy(() => import('./pages/GraphQLPlaygroundPage'));
 const FollowListPage = lazy(() => import('./pages/FollowListPage'));
@@ -137,6 +138,7 @@ export const routes: RouteConfig[] = [
   { nameKey: '批量上传', path: '/repos/:owner/:repo/upload', element: page(<RepoOwnerGate><UploadPage /></RepoOwnerGate>) },
   { nameKey: 'Pages 部署', path: '/repos/:owner/:repo/pages', element: page(<RepoOwnerGate><PagesDeployPage /></RepoOwnerGate>) },
   { nameKey: '仓库产物', path: '/repos/:owner/:repo/artifacts', element: page(<ArtifactsPage />) },
+  { nameKey: '上传产物', path: '/repos/:owner/:repo/releases/upload', element: page(<RepoOwnerGate><ReleaseUploadPage /></RepoOwnerGate>), visible: false },
   { nameKey: '仓库 Forks', path: '/repos/:owner/:repo/forks', element: page(<RepoForksPage />) },
   { nameKey: '仓库收藏者', path: '/repos/:owner/:repo/stargazers', element: page(<StargazersPage />) },
   { nameKey: '设置', path: '/settings', element: page(<SettingsPage />) },

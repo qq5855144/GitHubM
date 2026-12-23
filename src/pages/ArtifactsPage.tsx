@@ -169,13 +169,11 @@ function AssetItem({ asset, publicRelease }: { asset: GitHubReleaseAsset; public
 function ReleaseItem({
   release,
   onDelete,
-  onUpload,
   canManage,
   publicRepo,
 }: {
   release: GitHubRelease;
   onDelete: (id: number) => void;
-  onUpload: (release: GitHubRelease) => void;
   canManage: boolean;
   publicRepo: boolean;
 }) {
@@ -220,15 +218,6 @@ function ReleaseItem({
         </button>
       </CollapsibleTrigger>
       <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-border bg-secondary/20">
-        <Button
-          variant="ghost"
-          size="sm"
-          className={`${CARD_ACTION_BUTTON_CLASS} ${canManage ? '' : 'hidden'}`}
-          onClick={() => onUpload(release)}
-          title={i18n.t('手动上传产物到 Release')}
-        >
-          <Upload className="w-3.5 h-3.5" />{i18n.t('上传产物')}
-        </Button>
         <Button
           variant="ghost"
           size="sm"
@@ -378,24 +367,26 @@ function ArtifactDownloadButton({ art }: { art: GitHubArtifact }) {
 }
 
 function ReleaseUploadDialog({
-  release,
+  releases,
   owner,
   repo,
   onClose,
   onUploaded,
 }: {
-  release: GitHubRelease;
+  releases: GitHubRelease[];
   owner: string;
   repo: string;
   onClose: () => void;
   onUploaded: () => void;
 }) {
+  const [releaseId, setReleaseId] = useState(String(releases[0]?.id ?? ''));
   const [file, setFile] = useState<File | null>(null);
   const [assetName, setAssetName] = useState('');
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const bridge = getReleaseUploadBridge();
-  const duplicateAsset = release.assets.some((asset) => asset.name === (assetName.trim() || file?.name || ''));
+  const release = releases.find((item) => String(item.id) === releaseId) ?? null;
+  const duplicateAsset = !!release?.assets.some((asset) => asset.name === (assetName.trim() || file?.name || ''));
 
   useEffect(() => {
     const handleResult = (event: Event) => {
@@ -421,6 +412,10 @@ function ReleaseUploadDialog({
     const token = getToken();
     if (!token) {
       toast.error(i18n.t('请先登录后再上传'));
+      return;
+    }
+    if (!release) {
+      toast.error(i18n.t('请选择目标 Release'));
       return;
     }
     if (!file) {
@@ -457,11 +452,27 @@ function ReleaseUploadDialog({
             {i18n.t('上传产物到 Release')}
           </DialogTitle>
           <DialogDescription className="text-muted-foreground">
-            {release.tag_name}{release.name && release.name !== release.tag_name ? ` · ${release.name}` : ''}
+            {i18n.t('选择本地文件上传为 Release Asset')}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label className="text-xs text-muted-foreground">{i18n.t('目标 Release')}</Label>
+            <Select value={releaseId} onValueChange={setReleaseId} disabled={uploading}>
+              <SelectTrigger className="bg-secondary border-border text-foreground h-9 text-sm">
+                <SelectValue placeholder={i18n.t('选择 Release')} />
+              </SelectTrigger>
+              <SelectContent className="bg-popover border-border">
+                {releases.map((item) => (
+                  <SelectItem key={item.id} value={String(item.id)} className="text-sm">
+                    {item.tag_name}{item.name && item.name !== item.tag_name ? ` · ${item.name}` : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">{i18n.t('选择本地文件')}</Label>
             <Input
@@ -521,7 +532,7 @@ function ReleaseUploadDialog({
           <Button
             className="gap-1.5"
             onClick={handleUpload}
-            disabled={uploading || !bridge || !file || duplicateAsset}
+            disabled={uploading || !bridge || !file || !release || duplicateAsset}
           >
             {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
             {uploading ? i18n.t('上传中...') : i18n.t('上传到 Release')}
@@ -558,7 +569,7 @@ export default function ArtifactsPage() {
   const [newReleasePrerelease, setNewReleasePrerelease] = useState(false);
   const [publishAssetName, setPublishAssetName] = useState('');
   const [publishing, setPublishing] = useState(false);
-  const [uploadRelease, setUploadRelease] = useState<GitHubRelease | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
 
   const loadReleases = useCallback(async (page = 1, append = false) => {
     if (!owner || !repo) return;
@@ -683,7 +694,7 @@ export default function ArtifactsPage() {
   }, [loadReleases, owner, repo]);
 
   const handleReleaseUploaded = useCallback(() => {
-    setUploadRelease(null);
+    setUploadOpen(false);
     if (owner && repo) {
       invalidateCache(`/repos/${owner}/${repo}/releases`);
       void loadReleases(1);
@@ -764,19 +775,35 @@ export default function ArtifactsPage() {
               <Zap className="w-3.5 h-3.5" />Artifacts
             </TabsTrigger>
           </TabsList>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="border border-border text-muted-foreground hover:bg-secondary h-8 shrink-0"
-            onClick={() => {
-              if (activeTab === 'releases') void loadReleases(1);
-              else void loadArtifacts();
-            }}
-            disabled={activeTab === 'releases' ? loadingReleases : loadingArtifacts}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${(activeTab === 'releases' ? loadingReleases : loadingArtifacts) ? 'animate-spin' : ''}`} />
-            {i18n.t('刷新')}
-          </Button>
+          <div className="flex items-center gap-2 shrink-0">
+            {canManage && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="border border-border text-muted-foreground hover:bg-secondary h-8 w-8 p-0"
+                onClick={() => setUploadOpen(true)}
+                disabled={releases.length === 0}
+                title={releases.length === 0 ? i18n.t('暂无 Release，无法上传产物') : i18n.t('上传产物到 Release')}
+                aria-label={i18n.t('上传产物到 Release')}
+              >
+                <Upload className="w-3.5 h-3.5" />
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="border border-border text-muted-foreground hover:bg-secondary h-8 w-8 p-0"
+              onClick={() => {
+                if (activeTab === 'releases') void loadReleases(1);
+                else void loadArtifacts();
+              }}
+              disabled={activeTab === 'releases' ? loadingReleases : loadingArtifacts}
+              title={i18n.t('刷新')}
+              aria-label={i18n.t('刷新')}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${(activeTab === 'releases' ? loadingReleases : loadingArtifacts) ? 'animate-spin' : ''}`} />
+            </Button>
+          </div>
         </div>
 
         {/* Releases */}
@@ -807,7 +834,7 @@ export default function ArtifactsPage() {
             <div className="space-y-2">
               {releases.map((rel) => (
                 <div key={rel.id} className="bg-card border border-border rounded-xl overflow-hidden">
-                  <ReleaseItem release={rel} onDelete={setDeleteRelTarget} onUpload={setUploadRelease} canManage={canManage} publicRepo={publicRepoKey === `${owner}/${repo}`} />
+                  <ReleaseItem release={rel} onDelete={setDeleteRelTarget} canManage={canManage} publicRepo={publicRepoKey === `${owner}/${repo}`} />
                 </div>
               ))}
             </div>
@@ -1038,12 +1065,12 @@ export default function ArtifactsPage() {
         </DialogContent>
       </Dialog>
 
-      {uploadRelease && owner && repo && (
+      {uploadOpen && owner && repo && (
         <ReleaseUploadDialog
-          release={uploadRelease}
+          releases={releases}
           owner={owner}
           repo={repo}
-          onClose={() => setUploadRelease(null)}
+          onClose={() => setUploadOpen(false)}
           onUploaded={handleReleaseUploaded}
         />
       )}

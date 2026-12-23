@@ -69,7 +69,7 @@ GitHubM 把 GitHub 的日常操作集中到一个界面里：仓库、Issue、Pu
 | **代码浏览** | 目录树、文件内容、语法高亮、在线编辑 |
 | **提交与分支** | 提交历史、提交详情 Diff、分支列表与新建 |
 | **Actions** | Workflow 运行记录、Jobs 与实时日志、触发 / 取消 / 重跑 |
-| **Releases / Artifacts** | 版本发布管理、构建产物下载 |
+| **Releases / Artifacts** | 版本发布管理、构建产物下载、产物发布到 Release、手动上传本地文件到 Release |
 | **Packages / Projects / Discussions / Wiki** | 仓库外围协作模块 |
 | **Gists** | 代码片段浏览与详情 |
 | **通知 / 活动 / 搜索** | 未读通知、动态时间线、仓库 / 代码 / 用户全局搜索 |

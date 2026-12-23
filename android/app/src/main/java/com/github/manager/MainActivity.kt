@@ -69,6 +69,16 @@ class MainActivity : AppCompatActivity() {
     )
 
     private val chunkedDownloads = mutableMapOf<String, ChunkedDownload>()
+
+    /** 手动上传到 Release 的分块上传会话（前端 Base64 分块 → 临时文件 → 原生上传） */
+    private data class ReleaseUpload(
+        val file: File,
+        val fileName: String,
+        val mimeType: String,
+        val output: OutputStream,
+    )
+
+    private val releaseUploads = mutableMapOf<String, ReleaseUpload>()
     private lateinit var webView: WebView
     private var imeLayoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private lateinit var splashOverlay: View
@@ -487,6 +497,77 @@ class MainActivity : AppCompatActivity() {
                     ).show()
                 }
             }
+        }
+
+        /**
+         * 手动上传产物到 Release：前端把本地文件按 Base64 分块传入，原生层落盘后上传到 uploads.github.com。
+         * 浏览器无法直传 uploads.github.com，因此由原生层完成。
+         */
+        @JavascriptInterface
+        fun startReleaseUpload(fileName: String, mimeType: String): String = synchronized(releaseUploads) {
+            runCatching {
+                val id = UUID.randomUUID().toString()
+                val file = File.createTempFile("release-upload-", ".bin", cacheDir)
+                releaseUploads[id] = ReleaseUpload(file, fileName, mimeType, file.outputStream().buffered())
+                id
+            }.getOrElse { "error:" + (it.message ?: "无法创建上传文件") }
+        }
+
+        @JavascriptInterface
+        fun appendReleaseUpload(id: String, base64: String): String = synchronized(releaseUploads) {
+            val upload = releaseUploads[id] ?: return@synchronized "上传已取消"
+            runCatching {
+                require(base64.length <= 350_000) { "上传数据块过大" }
+                upload.output.write(Base64.decode(base64, Base64.DEFAULT))
+                ""
+            }.getOrElse { it.message ?: "写入上传文件失败" }
+        }
+
+        @JavascriptInterface
+        fun cancelReleaseUpload(id: String) {
+            val upload = synchronized(releaseUploads) { releaseUploads.remove(id) } ?: return
+            runCatching { upload.output.close() }
+            runCatching { upload.file.delete() }
+        }
+
+        @JavascriptInterface
+        fun finishReleaseUpload(id: String, uploadUrl: String, token: String) {
+            val upload = synchronized(releaseUploads) { releaseUploads.remove(id) } ?: return
+            val closed = runCatching { upload.output.close() }.isSuccess
+            if (!closed) {
+                runCatching { upload.file.delete() }
+                emitReleaseUploadResult(false, "写入上传文件失败", upload.fileName)
+                return
+            }
+            lifecycleScope.launch {
+                val result = ReleasePublisher.publishFile(uploadUrl, upload.fileName, upload.mimeType, upload.file, token)
+                runCatching { upload.file.delete() }
+                withContext(Dispatchers.Main) { emitReleaseUploadResult(result) }
+            }
+        }
+
+        private fun emitReleaseUploadResult(result: ReleasePublisher.Result) {
+            runOnUiThread {
+                val detail = JSONObject().apply {
+                    put("success", result.success)
+                    put("message", result.message)
+                    put("assetName", result.assetName)
+                    put("browserDownloadUrl", result.browserDownloadUrl)
+                }.toString()
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('releaseUploadResult', { detail: $detail }));",
+                    null,
+                )
+                Toast.makeText(
+                    this@MainActivity,
+                    if (result.success) "已上传到 Release" else "上传失败：${result.message}",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+
+        private fun emitReleaseUploadResult(success: Boolean, message: String, assetName: String) {
+            emitReleaseUploadResult(ReleasePublisher.Result(success, message, assetName))
         }
 
         /**

@@ -77,6 +77,13 @@ import i18n from "@/i18n";
 import { useAuth } from "@/contexts/AuthContext";
 import { isRepoOwner } from "@/lib/repoPermissions";
 import { getAssetIcon } from '@/lib/assetIcon';
+import {
+  RELEASE_UPLOAD_RESULT_EVENT,
+  buildReleaseAssetUploadUrl,
+  getReleaseUploadBridge,
+  uploadLocalFileToRelease,
+  type ReleaseUploadResultDetail,
+} from '@/lib/releaseUpload';
 
 interface ReleasePublishResultDetail {
   success: boolean;
@@ -162,11 +169,13 @@ function AssetItem({ asset, publicRelease }: { asset: GitHubReleaseAsset; public
 function ReleaseItem({
   release,
   onDelete,
+  onUpload,
   canManage,
   publicRepo,
 }: {
   release: GitHubRelease;
   onDelete: (id: number) => void;
+  onUpload: (release: GitHubRelease) => void;
   canManage: boolean;
   publicRepo: boolean;
 }) {
@@ -211,6 +220,15 @@ function ReleaseItem({
         </button>
       </CollapsibleTrigger>
       <div className="flex items-center justify-end gap-2 px-3 py-2 border-t border-border bg-secondary/20">
+        <Button
+          variant="ghost"
+          size="sm"
+          className={`${CARD_ACTION_BUTTON_CLASS} ${canManage ? '' : 'hidden'}`}
+          onClick={() => onUpload(release)}
+          title={i18n.t('手动上传产物到 Release')}
+        >
+          <Upload className="w-3.5 h-3.5" />{i18n.t('上传产物')}
+        </Button>
         <Button
           variant="ghost"
           size="sm"
@@ -359,6 +377,161 @@ function ArtifactDownloadButton({ art }: { art: GitHubArtifact }) {
   );
 }
 
+function ReleaseUploadDialog({
+  release,
+  owner,
+  repo,
+  onClose,
+  onUploaded,
+}: {
+  release: GitHubRelease;
+  owner: string;
+  repo: string;
+  onClose: () => void;
+  onUploaded: () => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [assetName, setAssetName] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const bridge = getReleaseUploadBridge();
+  const duplicateAsset = release.assets.some((asset) => asset.name === (assetName.trim() || file?.name || ''));
+
+  useEffect(() => {
+    const handleResult = (event: Event) => {
+      const detail = (event as CustomEvent<ReleaseUploadResultDetail>).detail;
+      if (!detail) return;
+      setUploading(false);
+      if (detail.success) {
+        toast.success(`${i18n.t('已上传到 Release：')}${detail.assetName}`);
+        onUploaded();
+      } else {
+        toast.error(`${i18n.t('上传失败：')}${detail.message}`);
+      }
+    };
+    window.addEventListener(RELEASE_UPLOAD_RESULT_EVENT, handleResult);
+    return () => window.removeEventListener(RELEASE_UPLOAD_RESULT_EVENT, handleResult);
+  }, [onUploaded]);
+
+  const handleUpload = async () => {
+    if (!bridge) {
+      toast.error(i18n.t('浏览器环境暂不支持直接上传，请在 Android App 内操作'));
+      return;
+    }
+    const token = getToken();
+    if (!token) {
+      toast.error(i18n.t('请先登录后再上传'));
+      return;
+    }
+    if (!file) {
+      toast.error(i18n.t('请选择要上传的文件'));
+      return;
+    }
+    const name = assetName.trim() || file.name;
+    if (duplicateAsset) {
+      toast.error(i18n.t('目标 Release 已存在同名 Asset，请修改名称'));
+      return;
+    }
+    setUploading(true);
+    setProgress(0);
+    try {
+      await uploadLocalFileToRelease({
+        bridge,
+        file,
+        token,
+        uploadUrl: buildReleaseAssetUploadUrl(owner, repo, release.id, name),
+        onProgress: setProgress,
+      });
+    } catch (err) {
+      setUploading(false);
+      toast.error(err instanceof Error ? err.message : i18n.t('上传失败'));
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !uploading) onClose(); }}>
+      <DialogContent className="max-w-[calc(100%-1.5rem)] md:max-w-lg bg-card border-border max-h-[92vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="text-foreground flex items-center gap-2 text-balance">
+            <Upload className="w-4 h-4 text-primary shrink-0" />
+            {i18n.t('上传产物到 Release')}
+          </DialogTitle>
+          <DialogDescription className="text-muted-foreground">
+            {release.tag_name}{release.name && release.name !== release.tag_name ? ` · ${release.name}` : ''}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <Label className="text-xs text-muted-foreground">{i18n.t('选择本地文件')}</Label>
+            <Input
+              type="file"
+              disabled={uploading}
+              onChange={(e) => {
+                const next = e.target.files?.[0] ?? null;
+                setFile(next);
+                setAssetName((current) => current.trim() || next?.name || '');
+              }}
+              className="bg-secondary border-border h-9 text-sm file:mr-2 file:text-foreground file:border-0 file:bg-transparent file:text-xs"
+            />
+            {file && (
+              <p className="text-[11px] text-muted-foreground">{formatBytes(file.size)}</p>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">{i18n.t('Release Asset 名称')}</Label>
+            <Input
+              value={assetName}
+              onChange={(e) => setAssetName(e.target.value)}
+              placeholder={file?.name || ''}
+              disabled={uploading}
+              className="bg-secondary border-border h-9 text-sm font-mono"
+            />
+            {duplicateAsset && (
+              <p className="text-[11px] text-warning">{i18n.t('目标 Release 已存在同名 Asset，请修改名称')}</p>
+            )}
+          </div>
+
+          {uploading && (
+            <div className="space-y-1">
+              <div className="h-1.5 w-full rounded bg-secondary overflow-hidden">
+                <div className="h-full bg-primary transition-all" style={{ width: `${Math.round(progress * 100)}%` }} />
+              </div>
+              <p className="text-[11px] text-muted-foreground">{i18n.t('正在上传...')}</p>
+            </div>
+          )}
+
+          {!bridge && (
+            <p className="text-[11px] text-warning">
+              {i18n.t('浏览器环境暂不支持直接上传，请在 Android App 内操作')}
+            </p>
+          )}
+        </div>
+
+        <DialogFooter className="gap-2 sticky bottom-0 -mx-6 -mb-6 px-6 pb-4 pt-3 border-t border-border bg-card">
+          <Button
+            variant="ghost"
+            className="border border-border text-muted-foreground hover:bg-secondary"
+            onClick={onClose}
+            disabled={uploading}
+          >
+            {i18n.t('取消')}
+          </Button>
+          <Button
+            className="gap-1.5"
+            onClick={handleUpload}
+            disabled={uploading || !bridge || !file || duplicateAsset}
+          >
+            {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+            {uploading ? i18n.t('上传中...') : i18n.t('上传到 Release')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export default function ArtifactsPage() {
   const { owner, repo } = useParams<{ owner: string; repo: string }>();
   const { user } = useAuth();
@@ -385,6 +558,7 @@ export default function ArtifactsPage() {
   const [newReleasePrerelease, setNewReleasePrerelease] = useState(false);
   const [publishAssetName, setPublishAssetName] = useState('');
   const [publishing, setPublishing] = useState(false);
+  const [uploadRelease, setUploadRelease] = useState<GitHubRelease | null>(null);
 
   const loadReleases = useCallback(async (page = 1, append = false) => {
     if (!owner || !repo) return;
@@ -508,6 +682,14 @@ export default function ArtifactsPage() {
     return () => window.removeEventListener('releaseAssetPublishResult', handleResult);
   }, [loadReleases, owner, repo]);
 
+  const handleReleaseUploaded = useCallback(() => {
+    setUploadRelease(null);
+    if (owner && repo) {
+      invalidateCache(`/repos/${owner}/${repo}/releases`);
+      void loadReleases(1);
+    }
+  }, [loadReleases, owner, repo]);
+
   useEffect(() => { loadReleases(1); }, [loadReleases]);
   useEffect(() => {
     if (!owner || !repo) return;
@@ -625,7 +807,7 @@ export default function ArtifactsPage() {
             <div className="space-y-2">
               {releases.map((rel) => (
                 <div key={rel.id} className="bg-card border border-border rounded-xl overflow-hidden">
-                  <ReleaseItem release={rel} onDelete={setDeleteRelTarget} canManage={canManage} publicRepo={publicRepoKey === `${owner}/${repo}`} />
+                  <ReleaseItem release={rel} onDelete={setDeleteRelTarget} onUpload={setUploadRelease} canManage={canManage} publicRepo={publicRepoKey === `${owner}/${repo}`} />
                 </div>
               ))}
             </div>
@@ -855,6 +1037,16 @@ export default function ArtifactsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {uploadRelease && owner && repo && (
+        <ReleaseUploadDialog
+          release={uploadRelease}
+          owner={owner}
+          repo={repo}
+          onClose={() => setUploadRelease(null)}
+          onUploaded={handleReleaseUploaded}
+        />
+      )}
 
       {/* 删除 Release 确认 */}
       <AlertDialog open={!!deleteRelTarget} onOpenChange={() => setDeleteRelTarget(null)}>

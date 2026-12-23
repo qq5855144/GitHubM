@@ -25,7 +25,6 @@ const STATS_API_URL = (import.meta.env.VITE_STATS_API_URL || '').trim().replace(
 
 interface VisitDayRecord {
   pv: number;
-  paths: Record<string, number>;
 }
 
 interface VisitStore {
@@ -130,9 +129,8 @@ export async function recordVisit(pagePath?: string): Promise<void> {
 
     const store = loadStore();
     const key = visitDay();
-    const day = store.days[key] ?? { pv: 0, paths: {} };
+    const day = store.days[key] ?? { pv: 0 };
     day.pv += 1;
-    day.paths[path] = (day.paths[path] ?? 0) + 1;
     store.days[key] = day;
     saveStore(store);
   } catch (error) {
@@ -205,10 +203,13 @@ async function submitVisit(token: string, reporter: VisitReporter, visitId: stri
         scheduleVisitRetry(token, reporter);
         return;
       }
+      // 其它 4xx（Token 失效、请求被拒等）重试也不会成功：冷却一个窗口，避免每次触发都重复请求。
+      reporter.eligibleAt = startedAt + VISIT_WINDOW_MS;
     } else {
       const result = await response.json() as { ok?: boolean; retryAfterMs?: number };
       if (!result.ok) throw new Error('访问上报尚未确认');
-      const delay = toCount(result.retryAfterMs);
+      // 服务端未返回 retryAfterMs（旧版 Worker）时按完整窗口兜底，避免每次路由切换都重新上报。
+      const delay = typeof result.retryAfterMs === 'number' ? toCount(result.retryAfterMs) : VISIT_WINDOW_MS;
       reporter.eligibleAt = startedAt + Math.min(delay, VISIT_WINDOW_MS);
     }
     reporter.pending = undefined;

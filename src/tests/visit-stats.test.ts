@@ -29,7 +29,6 @@ describe('全网访问统计', () => {
   it('同一标签页可上报不同账号，同一账号只在服务端窗口到期后再次上报', async () => {
     const fetch = vi.fn(async () => hitResponse());
     vi.stubGlobal('fetch', fetch);
-    sessionStorage.setItem('visit_global_last_v2', String(Date.now()));
 
     await stats.recordGlobalVisit('account-a');
     await stats.recordGlobalVisit('account-b');
@@ -112,6 +111,38 @@ describe('全网访问统计', () => {
     expect(fetch).toHaveBeenLastCalledWith(`${statsEndpoint}/v1/summary?days=7`, expect.objectContaining({
       cache: 'no-store',
     }));
+  });
+
+  it('响应缺少 retryAfterMs 时按完整窗口兜底，不会每次触发都重发', async () => {
+    const fetch = vi.fn(async () => Response.json({ ok: true, counted: false }));
+    vi.stubGlobal('fetch', fetch);
+
+    await stats.recordGlobalVisit('account-a');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(VISIT_WINDOW_MS - 1);
+    await stats.recordGlobalVisit('account-a');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await stats.recordGlobalVisit('account-a');
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('4xx 响应后一个窗口内不再重发上报', async () => {
+    const fetch = vi.fn(async () => new Response('{"ok":false}', { status: 401 }));
+    vi.stubGlobal('fetch', fetch);
+
+    await stats.recordGlobalVisit('account-a');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(VISIT_WINDOW_MS - 1);
+    await stats.recordGlobalVisit('account-a');
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await stats.recordGlobalVisit('account-a');
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -24,6 +24,28 @@ object ReleasePublisher {
         val browserDownloadUrl: String = "",
     )
 
+    /**
+     * 手动上传本地文件为 GitHub Release Asset。
+     *
+     * 浏览器无法直传 uploads.github.com（该域不支持 CORS 预检），
+     * 因此由 ArtifactsPage 把本地文件分块交给原生层、写入临时文件后再调用这里上传。
+     */
+    suspend fun publishFile(
+        uploadUrl: String,
+        fileName: String,
+        mimeType: String,
+        source: File,
+        token: String,
+    ): Result = withContext(Dispatchers.IO) {
+        if (token.isBlank()) return@withContext Result(false, "缺少 GitHub Token", fileName)
+        try {
+            if (source.length() <= 0L) throw IOException("文件内容为空")
+            uploadAsset(uploadUrl, token, source, fileName, mimeType)
+        } catch (e: Exception) {
+            Result(false, e.message ?: "上传失败", fileName)
+        }
+    }
+
     suspend fun publish(
         context: Context,
         uploadUrl: String,
@@ -91,7 +113,14 @@ object ReleasePublisher {
         }
     }
 
-    private fun uploadAsset(uploadUrl: String, token: String, file: File, fileName: String): Result {
+    private fun uploadAsset(
+        uploadUrl: String,
+        token: String,
+        file: File,
+        fileName: String,
+        mimeType: String = "application/zip",
+    ): Result {
+        val contentType = mimeType.ifBlank { "application/octet-stream" }
         val conn = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = false
             requestMethod = "POST"
@@ -101,7 +130,7 @@ object ReleasePublisher {
             readTimeout = 180_000
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("Content-Type", "application/zip")
+            setRequestProperty("Content-Type", contentType)
             setRequestProperty("User-Agent", "GitHubM-Android/ReleasePublisher")
         }
         conn.connect()

@@ -40,7 +40,7 @@ interface ProfileAchievement {
 
 const VISIT_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_SUMMARY_DAYS = 3650;
+const MAX_SUMMARY_DAYS = 365;
 const MAX_EXPORT_DAYS = 3650;
 const AUTH_CACHE_SECONDS = 600;
 const ACHIEVEMENT_CACHE_MS = 6 * 60 * 60 * 1000;
@@ -128,7 +128,8 @@ async function authenticate(request: Request): Promise<GitHubUser | null> {
         new Response(JSON.stringify(user), {
           headers: {
             'Content-Type': 'application/json',
-            'Cache-Control': `private, max-age=${AUTH_CACHE_SECONDS}`,
+            // Cloudflare Cache API 不缓存带 private 的响应，去掉 private 才能命中，否则每次请求都会调用 GitHub /user。
+            'Cache-Control': `max-age=${AUTH_CACHE_SECONDS}`,
           },
         }),
       );
@@ -472,7 +473,7 @@ export class StatsCounter {
     const url = new URL(request.url);
     const requestedDays = Number.parseInt(url.searchParams.get('days') ?? '7', 10);
     const days = Number.isFinite(requestedDays)
-      ? Math.min(Math.max(requestedDays, 1), MAX_EXPORT_DAYS)
+      ? Math.min(Math.max(requestedDays, 1), MAX_SUMMARY_DAYS)
       : 7;
     const today = visitDay();
     const startDay = shiftVisitDay(today, -(days - 1));
